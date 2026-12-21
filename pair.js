@@ -108,7 +108,7 @@ router.get("/", async (req, res) => {
 
                             const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
                             await sock.sendMessage(userJid, {
-                                text: `RAHUL-AI~${megaFileId}`,
+                                text: `${megaFileId}`,
                             });
                             console.log("📄 MEGA file ID sent successfully");
                         } else {
