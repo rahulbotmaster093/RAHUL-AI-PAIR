@@ -1,4 +1,3 @@
-
 import express from "express";
 import fs from "fs";
 import pino from "pino";
@@ -27,7 +26,7 @@ function removeFile(FilePath) {
 
 function getMegaFileId(url) {
     try {
-        const match = url.match(/\/file\/([^#]+#[^\/]+)/);
+        const match = String(url || "").match(/\/file\/([^#]+#[^/]+)/);
         return match ? match[1] : null;
     } catch (error) {
         return null;
@@ -35,25 +34,35 @@ function getMegaFileId(url) {
 }
 
 router.get("/", async (req, res) => {
-    const sessionId = ""
-        Date.now().toString() + Math.random().toString(36).substr(2, 9);
-    const dirs = `./qr_sessions/session_${sessionId}`;
+    const sessionId = `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    const qrBaseDir = "./qr_sessions";
+    const dirs = `${qrBaseDir}/session_${sessionId}`;
 
-    if (!fs.existsSync("./qr_sessions")) {
-        fs.mkdirSync("./qr_sessions", { recursive: true });
+    if (!fs.existsSync(qrBaseDir)) {
+        fs.mkdirSync(qrBaseDir, { recursive: true });
     }
 
     await removeFile(dirs);
+
+    let responseSent = false;
+    let isConnected = false;
+    let restartCount = 0;
+
+    const timeoutHandle = setTimeout(() => {
+        if (!responseSent && !res.headersSent) {
+            responseSent = true;
+            res.status(408).send({ code: "QR generation timeout" });
+        }
+        removeFile(dirs);
+    }, 30000);
 
     async function initiateSession() {
         const { state, saveCreds } = await useMultiFileAuthState(dirs);
 
         try {
-            const { version, isLatest } = await fetchLatestBaileysVersion();
+            const { version } = await fetchLatestBaileysVersion();
 
-            let responseSent = false;
-
-            const KnightBot = makeWASocket({
+            const sock = makeWASocket({
                 version,
                 auth: {
                     creds: state.creds,
@@ -74,14 +83,11 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
-            KnightBot.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect, isNewLogin, isOnline, qr } =
-                    update;
+            sock.ev.on("connection.update", async (update) => {
+                const { connection, lastDisconnect, isNewLogin, isOnline, qr } = update;
 
-                if (qr && !responseSent) {
-                    console.log(
-                        "🟢 QR Code Generated! Scan it with your WhatsApp app.",
-                    );
+                if (qr && !responseSent && !res.headersSent) {
+                    console.log("🟢 QR Code Generated! Scan it with your WhatsApp app.");
 
                     try {
                         const qrDataURL = await QRCode.toDataURL(qr, {
@@ -95,60 +101,46 @@ router.get("/", async (req, res) => {
                             },
                         });
 
-                        if (!responseSent) {
-                            responseSent = true;
-                            console.log("QR Code sent to client");
-                            res.send({
-                                qr: qrDataURL,
-                                message:
-                                    "QR Code Generated! Scan it with your WhatsApp app.",
-                                instructions: [
-                                    "1. Open WhatsApp on your phone",
-                                    "2. Go to Settings > Linked Devices",
-                                    '3. Tap "Link a Device"',
-                                    "4. Scan the QR code above",
-                                ],
-                            });
-                        }
+                        responseSent = true;
+                        console.log("QR Code sent to client");
+                        res.send({
+                            qr: qrDataURL,
+                            message: "QR Code Generated! Scan it with your WhatsApp app.",
+                            instructions: [
+                                "1. Open WhatsApp on your phone",
+                                "2. Go to Settings > Linked Devices",
+                                '3. Tap "Link a Device"',
+                                "4. Scan the QR code above",
+                            ],
+                        });
                     } catch (qrError) {
                         console.error("Error generating QR code:", qrError);
-                        if (!responseSent) {
-                            responseSent = true;
-                            res.status(500).send({
-                                code: "Failed to generate QR code",
-                            });
-                        }
+                        responseSent = true;
+                        res.status(500).send({ code: "Failed to generate QR code" });
                     }
                 }
 
                 if (connection === "open") {
+                    isConnected = true;
+                    clearTimeout(timeoutHandle);
                     console.log("✅ Connected successfully!");
                     console.log("📱 Uploading session to MEGA...");
 
                     try {
-                        const credsPath = dirs + "/creds.json";
-                        const megaUrl = await upload(
-                            credsPath,
-                            `creds_qr_${sessionId}.json`,
-                        );
+                        const credsPath = `${dirs}/creds.json`;
+                        const megaUrl = await upload(credsPath, `creds_qr_${sessionId}.json`);
                         const megaFileId = getMegaFileId(megaUrl);
 
                         if (megaFileId) {
-                            console.log(
-                                "✅ Session uploaded to MEGA. File ID:",
-                                megaFileId,
-                            );
+                            console.log("✅ Session uploaded to MEGA. File ID:", megaFileId);
 
-                            const userJid = jidNormalizedUser(
-                                KnightBot.authState.creds.me?.id || "",
-                            );
+                            const rawJid = sock.authState.creds.me?.id || "";
+                            const userJid = rawJid ? jidNormalizedUser(rawJid) : "";
                             if (userJid) {
-                                await KnightBot.sendMessage(userJid, {
-                                    text: `CYBER-MD~${megaFileId}`,
+                                await sock.sendMessage(userJid, {
+                                    text: `RAHUL-AI~${megaFileId}`,
                                 });
-                                console.log(
-                                    "📄 MEGA file ID sent successfully",
-                                );
+                                console.log("📄 MEGA file ID sent successfully");
                             } else {
                                 console.log("❌ Could not determine user JID");
                             }
@@ -162,7 +154,6 @@ router.get("/", async (req, res) => {
                         console.log("✅ Session cleaned up successfully");
                         console.log("🎉 Process completed successfully!");
 
-                        console.log("🛑 Shutting down application...");
                         await delay(2000);
                         process.exit(0);
                     } catch (error) {
@@ -182,37 +173,34 @@ router.get("/", async (req, res) => {
                 }
 
                 if (connection === "close") {
-                    const statusCode =
-                        lastDisconnect?.error?.output?.statusCode;
+                    const statusCode = lastDisconnect?.error?.output?.statusCode;
 
                     if (statusCode === 401) {
-                        console.log(
-                            "❌ Logged out from WhatsApp. Need to generate new QR code.",
-                        );
-                    } else {
-                        console.log("🔁 Connection closed — restarting...");
+                        clearTimeout(timeoutHandle);
+                        console.log("❌ Logged out from WhatsApp. Need to generate new QR code.");
+                        removeFile(dirs);
+                    } else if (!isConnected && restartCount < 2) {
+                        restartCount += 1;
+                        console.log(`🔁 Connection closed (code: ${statusCode || "unknown"}) — restarting...`);
+                        await delay(2000);
                         initiateSession();
+                    } else if (!isConnected) {
+                        clearTimeout(timeoutHandle);
+                        console.log("⚠️ QR socket closed repeatedly; stopping retry loop.");
+                        removeFile(dirs);
                     }
                 }
             });
 
-            KnightBot.ev.on("creds.update", saveCreds);
-
-            setTimeout(() => {
-                if (!responseSent) {
-                    responseSent = true;
-                    res.status(408).send({ code: "QR generation timeout" });
-                    removeFile(dirs);
-                    setTimeout(() => process.exit(1), 2000);
-                }
-            }, 30000);
+            sock.ev.on("creds.update", saveCreds);
         } catch (err) {
+            clearTimeout(timeoutHandle);
             console.error("Error initializing session:", err);
-            if (!res.headersSent) {
+            if (!responseSent && !res.headersSent) {
+                responseSent = true;
                 res.status(503).send({ code: "Service Unavailable" });
             }
             removeFile(dirs);
-            setTimeout(() => process.exit(1), 2000);
         }
     }
 
@@ -220,7 +208,7 @@ router.get("/", async (req, res) => {
 });
 
 process.on("uncaughtException", (err) => {
-    let e = String(err);
+    const e = String(err);
     if (e.includes("conflict")) return;
     if (e.includes("not-authorized")) return;
     if (e.includes("Socket connection timeout")) return;
@@ -228,16 +216,9 @@ process.on("uncaughtException", (err) => {
     if (e.includes("Connection Closed")) return;
     if (e.includes("Timed Out")) return;
     if (e.includes("Value not found")) return;
-    if (
-        e.includes("Stream Errored") ||
-        e.includes("Stream Errored (restart required)")
-    )
-        return;
+    if (e.includes("Stream Errored") || e.includes("Stream Errored (restart required)")) return;
     if (e.includes("statusCode: 515") || e.includes("statusCode: 503")) return;
     console.log("Caught exception: ", err);
-    process.exit(1);
 });
 
 export default router;
-
-  
