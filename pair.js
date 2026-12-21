@@ -1,4 +1,3 @@
-
 import express from "express";
 import fs from "fs";
 import pino from "pino";
@@ -27,8 +26,7 @@ function removeFile(FilePath) {
 
 function getMegaFileId(url) {
     try {
-        // Extract everything after /file/ including the key
-        const match = url.match(/\/file\/([^#]+#[^\/]+)/);
+        const match = String(url || "").match(/\/file\/([^#]+#[^/]+)/);
         return match ? match[1] : null;
     } catch (error) {
         return null;
@@ -36,30 +34,38 @@ function getMegaFileId(url) {
 }
 
 router.get("/", async (req, res) => {
-    let num = req.query.number;
-    let dirs = "./" + (num || `session`);
+    let rawNum = req.query.number;
+    if (!rawNum) {
+        return res.status(400).send({
+            code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
+        });
+    }
+
+    let num = String(rawNum).replace(/[^0-9]/g, "");
+    let dirs = "./" + (num || "session");
 
     await removeFile(dirs);
-
-    num = num.replace(/[^0-9]/g, "");
 
     const phone = pn("+" + num);
     if (!phone.isValid()) {
         if (!res.headersSent) {
             return res.status(400).send({
-                code: "Invalid phone number. Please enter your full international number (e.g., 15551234567 for US, 447911123456 for UK, 84987654321 for Vietnam, etc.) without + or spaces.",
+                code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
             });
         }
         return;
     }
     num = phone.getNumber("e164").replace("+", "");
 
+    let isPaired = false;
+    let reconnectCount = 0;
+
     async function initiateSession() {
         const { state, saveCreds } = await useMultiFileAuthState(dirs);
 
         try {
-            const { version, isLatest } = await fetchLatestBaileysVersion();
-            let KnightBot = makeWASocket({
+            const { version } = await fetchLatestBaileysVersion();
+            let sock = makeWASocket({
                 version,
                 auth: {
                     creds: state.creds,
@@ -80,11 +86,12 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
-            KnightBot.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect, isNewLogin, isOnline } =
-                    update;
+            sock.ev.on("connection.update", async (update) => {
+                const { connection, lastDisconnect, isNewLogin, isOnline } = update;
 
                 if (connection === "open") {
+                    isPaired = true;
+                    reconnectCount = 0;
                     console.log("✅ Connected successfully!");
                     console.log("📱 Uploading session to MEGA...");
 
@@ -97,16 +104,11 @@ router.get("/", async (req, res) => {
                         const megaFileId = getMegaFileId(megaUrl);
 
                         if (megaFileId) {
-                            console.log(
-                                "✅ Session uploaded to MEGA. File ID:",
-                                megaFileId,
-                            );
+                            console.log("✅ Session uploaded to MEGA. File ID:", megaFileId);
 
-                            const userJid = jidNormalizedUser(
-                                num + "@s.whatsapp.net",
-                            );
-                            await KnightBot.sendMessage(userJid, {
-                                text: `CYBER-MD~${megaFileId}`,
+                            const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
+                            await sock.sendMessage(userJid, {
+                                text: `RAHUL-AI~${megaFileId}`,
                             });
                             console.log("📄 MEGA file ID sent successfully");
                         } else {
@@ -139,30 +141,33 @@ router.get("/", async (req, res) => {
                 }
 
                 if (connection === "close") {
-                    const statusCode =
-                        lastDisconnect?.error?.output?.statusCode;
+                    const statusCode = lastDisconnect?.error?.output?.statusCode;
 
                     if (statusCode === 401) {
-                        console.log(
-                            "❌ Logged out from WhatsApp. Need to generate new pair code.",
-                        );
-                    } else {
-                        console.log("🔁 Connection closed — restarting...");
+                        console.log("❌ Logged out from WhatsApp. Need to generate new pair code.");
+                        removeFile(dirs);
+                    } else if (!isPaired && reconnectCount < 2) {
+                        reconnectCount += 1;
+                        console.log(`🔁 Connection closed (code: ${statusCode || "unknown"}) — retrying...`);
+                        await delay(2000);
                         initiateSession();
+                    } else if (!isPaired) {
+                        console.log("⚠️ Pairing socket closed repeatedly; stopping retry loop.");
+                        removeFile(dirs);
                     }
                 }
             });
 
-            if (!KnightBot.authState.creds.registered) {
-                await delay(3000); // Wait 3 seconds before requesting pairing code
-                num = num.replace(/[^\d+]/g, "");
-                if (num.startsWith("+")) num = num.substring(1);
+            if (!sock.authState.creds.registered) {
+                await delay(3000);
+                let cleanNum = num.replace(/[^\d+]/g, "");
+                if (cleanNum.startsWith("+")) cleanNum = cleanNum.substring(1);
 
                 try {
-                    let code = await KnightBot.requestPairingCode(num);
+                    let code = await sock.requestPairingCode(cleanNum);
                     code = code?.match(/.{1,4}/g)?.join("-") || code;
                     if (!res.headersSent) {
-                        console.log({ num, code });
+                        console.log({ num: cleanNum, code });
                         await res.send({ code });
                     }
                 } catch (error) {
@@ -172,17 +177,17 @@ router.get("/", async (req, res) => {
                             code: "Failed to get pairing code. Please check your phone number and try again.",
                         });
                     }
-                    setTimeout(() => process.exit(1), 2000);
+                    removeFile(dirs);
                 }
             }
 
-            KnightBot.ev.on("creds.update", saveCreds);
+            sock.ev.on("creds.update", saveCreds);
         } catch (err) {
             console.error("Error initializing session:", err);
             if (!res.headersSent) {
                 res.status(503).send({ code: "Service Unavailable" });
             }
-            setTimeout(() => process.exit(1), 2000);
+            removeFile(dirs);
         }
     }
 
@@ -198,16 +203,9 @@ process.on("uncaughtException", (err) => {
     if (e.includes("Connection Closed")) return;
     if (e.includes("Timed Out")) return;
     if (e.includes("Value not found")) return;
-    if (
-        e.includes("Stream Errored") ||
-        e.includes("Stream Errored (restart required)")
-    )
-        return;
+    if (e.includes("Stream Errored") || e.includes("Stream Errored (restart required)")) return;
     if (e.includes("statusCode: 515") || e.includes("statusCode: 503")) return;
     console.log("Caught exception: ", err);
-    process.exit(1);
 });
 
 export default router;
-
-  
