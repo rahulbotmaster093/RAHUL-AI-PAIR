@@ -132,6 +132,16 @@ router.get("/", async (req, res) => {
     let isPaired = false;
     let isUploading = false;
     let reconnectCount = 0;
+    let codeSent = false;
+    let pairingInFlight = false;
+    let fallbackTimer = null;
+
+    const clearFallback = () => {
+        if (fallbackTimer) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = null;
+        }
+    };
 
     async function initiateSession() {
         if (sessionState.cancelled) return;
@@ -168,7 +178,7 @@ router.get("/", async (req, res) => {
                 },
                 printQRInTerminal: false,
                 logger: pino({ level: "fatal" }).child({ level: "fatal" }),
-                browser: Browsers.windows("Chrome"),
+                browser: Browsers.ubuntu("Chrome"),
                 markOnlineOnConnect: false,
                 generateHighQualityLinkPreview: false,
                 defaultQueryTimeoutMs: 60000,
@@ -178,15 +188,67 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
+            const tryRequestPairingCode = async () => {
+                if (
+                    sessionState.cancelled ||
+                    codeSent ||
+                    pairingInFlight ||
+                    sock.authState.creds.registered
+                ) {
+                    return;
+                }
+                pairingInFlight = true;
+                await delay(1200);
+
+                const cleanNum = num.replace(/[^0-9]/g, "");
+                let lastError = null;
+
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    if (sessionState.cancelled || codeSent) break;
+                    try {
+                        let code = await sock.requestPairingCode(cleanNum);
+                        code = code?.match(/.{1,4}/g)?.join("-") || code;
+                        codeSent = true;
+                        clearFallback();
+                        if (!res.headersSent) {
+                            console.log({ num: cleanNum, code });
+                            await res.send({ code });
+                        }
+                        pairingInFlight = false;
+                        return;
+                    } catch (err) {
+                        lastError = err;
+                        console.error(
+                            `requestPairingCode attempt ${attempt} failed:`,
+                            err?.message || err,
+                        );
+                        await delay(1200);
+                    }
+                }
+
+                pairingInFlight = false;
+                if (!res.headersSent && !codeSent) {
+                    res.status(503).send({
+                        code: "Failed to get pairing code. Please check your phone number and try again.",
+                        detail: lastError?.message || "Pairing rejected by WhatsApp",
+                    });
+                }
+            };
+
             sock.ev.on("creds.update", safeSaveCreds);
 
             sock.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect, isNewLogin, isOnline } = update;
+                const { connection, lastDisconnect, qr, isNewLogin, isOnline } = update;
 
                 if (isNewLogin) console.log("🔐 New login via pair code");
                 if (isOnline) console.log("📶 Client is online");
 
+                if ((qr || connection === "connecting") && !codeSent && !pairingInFlight) {
+                    tryRequestPairingCode();
+                }
+
                 if (connection === "open") {
+                    clearFallback();
                     if (isUploading || sessionState.cancelled) return;
                     isUploading = true;
                     isPaired = true;
@@ -211,13 +273,7 @@ router.get("/", async (req, res) => {
                         const megaFileId = await uploadToMegaSafe(credsPath, credsBuffer, fileName);
 
                         if (megaFileId) {
-                            const sessionId = `RAHUL-AI~${megaFileId}`;
-                            await sendSessionToUser(sock, num, sessionId);
-                            await sendSessionToUser(
-                                sock,
-                                num,
-                                "👆 *Short RAHUL-AI SESSION_ID* — Koyeb env madhe tak.",
-                            );
+                            await sendSessionToUser(sock, num, `RAHUL-AI~${megaFileId}`);
                             console.log("📄 MEGA file ID sent successfully");
                         } else {
                             const gz = zlib.deflateRawSync(credsBuffer).toString("base64url");
@@ -243,6 +299,7 @@ router.get("/", async (req, res) => {
                     const statusCode = lastDisconnect?.error?.output?.statusCode;
 
                     if (statusCode === 401) {
+                        clearFallback();
                         console.log("❌ Logged out from WhatsApp. Need to generate new pair code.");
                         sessionState.cancelled = true;
                         activeSessions.delete(num);
@@ -253,6 +310,7 @@ router.get("/", async (req, res) => {
                         await delay(1500);
                         initiateSession();
                     } else if (!isPaired) {
+                        clearFallback();
                         console.log("⚠️ Pairing socket closed repeatedly; stopping retry loop.");
                         sessionState.cancelled = true;
                         activeSessions.delete(num);
@@ -261,31 +319,13 @@ router.get("/", async (req, res) => {
                 }
             });
 
-            if (!sock.authState.creds.registered) {
-                await delay(2500);
-                const cleanNum = num.replace(/[^\d+]/g, "").replace(/^\+/, "");
-
-                try {
-                    let code = await sock.requestPairingCode(cleanNum);
-                    code = code?.match(/.{1,4}/g)?.join("-") || code;
-                    if (!res.headersSent) {
-                        console.log({ num: cleanNum, code });
-                        await res.send({ code });
-                    }
-                } catch (error) {
-                    console.error("Error requesting pairing code:", error?.message || error);
-                    if (!res.headersSent) {
-                        res.status(503).send({
-                            code: "Failed to get pairing code. Please check your phone number and try again.",
-                            detail: error?.message || "Pairing rejected by WhatsApp",
-                        });
-                    }
-                    sessionState.cancelled = true;
-                    activeSessions.delete(num);
-                    removeFile(dirs);
+            fallbackTimer = setTimeout(() => {
+                if (!codeSent && !pairingInFlight && !res.headersSent) {
+                    tryRequestPairingCode();
                 }
-            }
+            }, 3500);
         } catch (err) {
+            clearFallback();
             console.error("Error initializing session:", err?.message || err);
             if (!res.headersSent) {
                 res.status(503).send({
