@@ -9,6 +9,7 @@ import {
     makeWASocket,
     useMultiFileAuthState,
     delay,
+    makeCacheableSignalKeyStore,
     Browsers,
     jidNormalizedUser,
     fetchLatestBaileysVersion,
@@ -116,7 +117,7 @@ router.get("/", async (req, res) => {
 
     let isPaired = false;
     let isUploading = false;
-    let codeSent = false;
+    let codeRequested = false;
     let reconnectCount = 0;
 
     async function initiateSession() {
@@ -143,7 +144,10 @@ router.get("/", async (req, res) => {
 
             const sock = makeWASocket({
                 ...(version ? { version } : {}),
-                auth: state,
+                auth: {
+                    creds: state.creds,
+                    keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "silent" })),
+                },
                 printQRInTerminal: false,
                 logger: pino({ level: "silent" }),
                 browser: Browsers.ubuntu("Chrome"),
@@ -156,10 +160,41 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
+            const requestCodeSafe = async () => {
+                if (codeRequested || sock.authState.creds.registered || sessionState.cancelled) return;
+                codeRequested = true;
+                await delay(1500);
+
+                for (let i = 0; i < 3; i++) {
+                    try {
+                        let code = await sock.requestPairingCode(num);
+                        code = code?.match(/.{1,4}/g)?.join("-") || code;
+                        if (!res.headersSent) {
+                            return res.send({ code });
+                        }
+                        return;
+                    } catch (err) {
+                        console.log("requestPairingCode attempt", i + 1, err?.message || err);
+                        await delay(1200);
+                    }
+                }
+
+                if (!res.headersSent) {
+                    res.status(503).send({
+                        code: "Failed to get pairing code. Please check your phone number and try again.",
+                    });
+                }
+                removeFile(dirs);
+            };
+
             sock.ev.on("creds.update", safeSaveCreds);
 
             sock.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect } = update;
+                const { connection, lastDisconnect, qr } = update;
+
+                if ((qr || connection === "connecting") && !codeRequested) {
+                    requestCodeSafe();
+                }
 
                 if (connection === "open") {
                     if (isUploading || sessionState.cancelled) return;
@@ -212,25 +247,14 @@ router.get("/", async (req, res) => {
                 }
             });
 
-            if (!sock.authState.creds.registered && !codeSent) {
-                codeSent = true;
-                await delay(2500);
-                try {
-                    let code = await sock.requestPairingCode(num);
-                    code = code?.match(/.{1,4}/g)?.join("-") || code;
-                    if (!res.headersSent) {
-                        return res.send({ code });
-                    }
-                } catch {
-                    if (!res.headersSent) {
-                        return res.status(503).send({
-                            code: "Failed to get pairing code. Please check your phone number and try again.",
-                        });
-                    }
-                    removeFile(dirs);
+            // Fallback trigger jar qr/connecting event yet nsel tar
+            setTimeout(() => {
+                if (!res.headersSent && !codeRequested) {
+                    requestCodeSafe();
                 }
-            }
-        } catch {
+            }, 3000);
+        } catch (err) {
+            console.log("initiateSession err:", err?.message || err);
             if (!res.headersSent) {
                 return res.status(503).send({ code: "Service Unavailable" });
             }
