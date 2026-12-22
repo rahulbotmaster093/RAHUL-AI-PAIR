@@ -14,6 +14,7 @@ import {
     Browsers,
     jidNormalizedUser,
     fetchLatestBaileysVersion,
+    DisconnectReason,
 } from "@whiskeysockets/baileys";
 import { upload } from "./mega.js";
 
@@ -37,7 +38,7 @@ function extractMegaId(res) {
     if (!res) return null;
     if (typeof res === "object") {
         if (res.fileId && res.key) return `${res.fileId}#${res.key}`;
-        res = res.url || res.link || "";
+        res = res.url || res.link || res.downloadUrl || "";
     }
     const text = String(res).trim();
     const m = text.match(/\/file\/([^/?#]+(?:#[^/?#]+)?)/);
@@ -47,7 +48,7 @@ function extractMegaId(res) {
 }
 
 async function uploadSession(credsPath, credsBuffer, fileName) {
-    const streamFactory = () => {
+    const makeStream = () => {
         const s = Readable.from(credsBuffer);
         s.size = credsBuffer.length;
         return s;
@@ -55,8 +56,8 @@ async function uploadSession(credsPath, credsBuffer, fileName) {
 
     const strategies = [
         () => upload(credsPath, fileName),
-        () => upload(streamFactory(), fileName),
-        () => upload({ stream: streamFactory(), name: fileName, size: credsBuffer.length }),
+        () => upload(makeStream(), fileName),
+        () => upload({ stream: makeStream(), name: fileName, size: credsBuffer.length }),
     ];
 
     for (const run of strategies) {
@@ -74,7 +75,7 @@ async function uploadSession(credsPath, credsBuffer, fileName) {
     return null;
 }
 
-async function sendSessionMessage(sock, num, payload) {
+async function sendSessionMessage(sock, num, sessionId) {
     const targets = [
         sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
         jidNormalizedUser(`${num}@s.whatsapp.net`),
@@ -82,16 +83,35 @@ async function sendSessionMessage(sock, num, payload) {
 
     for (const jid of [...new Set(targets)]) {
         try {
-            await sock.sendMessage(jid, { text: payload });
+            await sock.sendMessage(jid, {
+                text: `✅ *RAHUL-AI Session Connected*\n\n\`${sessionId}\``,
+            });
             return true;
         } catch {}
     }
     return false;
 }
 
+function waitForSocketOpen(sock, timeoutMs = 12000) {
+    return new Promise((resolve) => {
+        if (sock?.ws?.readyState === 1) return resolve(true);
+        const start = Date.now();
+        const timer = setInterval(() => {
+            if (sock?.ws?.readyState === 1) {
+                clearInterval(timer);
+                resolve(true);
+            } else if (Date.now() - start >= timeoutMs) {
+                clearInterval(timer);
+                resolve(false);
+            }
+        }, 250);
+    });
+}
+
 router.get("/", async (req, res) => {
-    const digits = String(req.query?.number || "").replace(/\D/g, "");
-    const phone = pn("+" + digits);
+    const rawNumber = String(req.query?.number || "");
+    const digits = rawNumber.replace(/\D/g, "");
+    const phone = pn(digits.startsWith("+") ? digits : `+${digits}`);
 
     if (!digits || !phone.isValid()) {
         return res.status(400).send({
@@ -103,34 +123,60 @@ router.get("/", async (req, res) => {
 
     if (inflightByNumber.has(num)) {
         const prev = inflightByNumber.get(num);
-        prev.aborted = true;
-        wipeDir(prev.authDir);
-        inflightByNumber.delete(num);
+        prev.cleanup("superseded");
     }
 
     const authDir = path.join(os.tmpdir(), `rahul-ai-${num}-${Date.now()}`);
-    const stateRef = { aborted: false, authDir };
-    inflightByNumber.set(num, stateRef);
     makeDir(authDir);
 
+    let sock = null;
     let sentCode = false;
     let requestingCode = false;
     let uploadedDone = false;
-    let closed = false;
+    let finished = false;
+    let codeTimer = null;
+    let hardTimeout = null;
+    let saveQueue = Promise.resolve();
 
-    const teardown = (sock) => {
-        if (closed) return;
-        closed = true;
-        stateRef.aborted = true;
-        if (inflightByNumber.get(num) === stateRef) {
-            inflightByNumber.delete(num);
-        }
-        setTimeout(() => {
-            try {
-                sock?.end?.();
-            } catch {}
-            wipeDir(authDir);
-        }, 1200);
+    const stateRef = {
+        aborted: false,
+        authDir,
+        cleanup: (reason = "done") => {
+            if (finished) return;
+            finished = true;
+            stateRef.aborted = true;
+            if (codeTimer) clearTimeout(codeTimer);
+            if (hardTimeout) clearTimeout(hardTimeout);
+            if (inflightByNumber.get(num) === stateRef) {
+                inflightByNumber.delete(num);
+            }
+            const delayMs = reason === "superseded" ? 100 : 1500;
+            setTimeout(() => {
+                try {
+                    sock?.ev?.removeAllListeners?.();
+                } catch {}
+                try {
+                    sock?.ws?.close?.();
+                } catch {}
+                try {
+                    sock?.end?.(new Error(reason));
+                } catch {}
+                wipeDir(authDir);
+            }, delayMs);
+        },
+    };
+
+    inflightByNumber.set(num, stateRef);
+
+    const enqueueSaveCreds = (saveCreds) => {
+        saveQueue = saveQueue
+            .then(async () => {
+                if (stateRef.aborted || uploadedDone) return;
+                makeDir(authDir);
+                await saveCreds();
+            })
+            .catch(() => {});
+        return saveQueue;
     };
 
     try {
@@ -141,7 +187,7 @@ router.get("/", async (req, res) => {
             ({ version } = await fetchLatestBaileysVersion());
         } catch {}
 
-        const sock = makeWASocket({
+        sock = makeWASocket({
             ...(version ? { version } : {}),
             auth: {
                 creds: state.creds,
@@ -149,20 +195,18 @@ router.get("/", async (req, res) => {
             },
             logger: log,
             printQRInTerminal: false,
-            browser: Browsers.ubuntu("Chrome"),
+            // WhatsApp pairing codes work more reliably with desktop/MacOS browser tuple
+            browser: Browsers.macOS("Safari"),
             markOnlineOnConnect: false,
+            syncFullHistory: false,
             generateHighQualityLinkPreview: false,
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 60000,
-            keepAliveIntervalMs: 30000,
+            keepAliveIntervalMs: 25000,
         });
 
-        sock.ev.on("creds.update", async () => {
-            if (stateRef.aborted || uploadedDone) return;
-            makeDir(authDir);
-            try {
-                await saveCreds();
-            } catch {}
+        sock.ev.on("creds.update", () => {
+            enqueueSaveCreds(saveCreds);
         });
 
         const triggerPairingCode = async () => {
@@ -171,59 +215,78 @@ router.get("/", async (req, res) => {
                 sentCode ||
                 requestingCode ||
                 res.headersSent ||
-                sock.authState.creds.registered
+                sock?.authState?.creds?.registered
             ) {
                 return;
             }
             requestingCode = true;
 
-            for (let i = 0; i < 12; i++) {
-                if (sock.ws?.readyState === 1) break;
-                await delay(250);
-            }
-
-            await delay(1400);
-
-            let lastErr = null;
-            for (let attempt = 1; attempt <= 2; attempt++) {
-                if (stateRef.aborted || sentCode || res.headersSent) break;
-                try {
-                    let rawCode = await sock.requestPairingCode(num);
-                    const formatted = rawCode?.match(/.{1,4}/g)?.join("-") || rawCode;
-                    sentCode = true;
+            try {
+                const wsReady = await waitForSocketOpen(sock, 12000);
+                if (!wsReady || stateRef.aborted || res.headersSent) {
                     requestingCode = false;
-                    return res.send({ code: formatted });
-                } catch (err) {
-                    lastErr = err;
-                    await delay(1000);
+                    return;
                 }
-            }
 
-            requestingCode = false;
-            if (!res.headersSent && !sentCode) {
-                res.status(503).send({
-                    code: "Failed to get pairing code. Please check your phone number and try again.",
-                    detail: lastErr?.output?.statusCode || lastErr?.message || "Pairing rejected",
-                });
+                await delay(1500);
+
+                let lastErr = null;
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    if (stateRef.aborted || sentCode || res.headersSent) break;
+                    try {
+                        const rawCode = await sock.requestPairingCode(num);
+                        const clean = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+                        const formatted = clean.match(/.{1,4}/g)?.join("-") || rawCode;
+
+                        if (!clean) throw new Error("Empty pairing code");
+
+                        sentCode = true;
+                        requestingCode = false;
+                        res.status(200).send({ code: formatted, number: num });
+                        return;
+                    } catch (err) {
+                        lastErr = err;
+                        await delay(1200 * attempt);
+                    }
+                }
+
+                requestingCode = false;
+                if (!res.headersSent && !sentCode) {
+                    res.status(503).send({
+                        code: "Failed to get pairing code. Check the number and retry.",
+                        detail: lastErr?.output?.statusCode || lastErr?.message || "Pairing rejected",
+                    });
+                }
+                stateRef.cleanup("pairing_failed");
+            } catch (err) {
+                requestingCode = false;
+                if (!res.headersSent && !sentCode) {
+                    res.status(503).send({
+                        code: "Pairing request error.",
+                        detail: err?.message || "Unknown error",
+                    });
+                }
+                stateRef.cleanup("pairing_error");
             }
-            teardown(sock);
         };
 
         sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
             if (stateRef.aborted) return;
 
             if ((qr || connection === "connecting") && !sentCode && !requestingCode) {
-                triggerPairingCode();
+                if (codeTimer) clearTimeout(codeTimer);
+                codeTimer = setTimeout(() => {
+                    triggerPairingCode();
+                }, 800);
             }
 
             if (connection === "open") {
                 if (uploadedDone) return;
                 uploadedDone = true;
+                if (codeTimer) clearTimeout(codeTimer);
 
-                await delay(1500);
-                try {
-                    await saveCreds();
-                } catch {}
+                await delay(2000);
+                await enqueueSaveCreds(saveCreds);
 
                 const credsFile = path.join(authDir, "creds.json");
                 if (fs.existsSync(credsFile)) {
@@ -238,33 +301,45 @@ router.get("/", async (req, res) => {
                     await sendSessionMessage(sock, num, sessionId);
                 }
 
-                teardown(sock);
+                stateRef.cleanup("session_sent");
             }
 
             if (connection === "close") {
                 const status = lastDisconnect?.error?.output?.statusCode;
-                if (!res.headersSent && !sentCode && status !== 401) {
+                const isLoggedOut = status === DisconnectReason.loggedOut || status === 401;
+
+                if (!res.headersSent && !sentCode) {
                     res.status(503).send({
-                        code: "Failed to get pairing code. Please check your phone number and try again.",
+                        code: isLoggedOut
+                            ? "Session rejected by WhatsApp (401). Try again later."
+                            : "Connection closed before pairing code was generated.",
                         detail: `Closed (${status || "unknown"})`,
                     });
                 }
+
                 if (!uploadedDone) {
-                    teardown(sock);
+                    stateRef.cleanup(`close_${status || "unknown"}`);
                 }
             }
         });
 
-        setTimeout(() => {
+        codeTimer = setTimeout(() => {
             if (!sentCode && !requestingCode && !res.headersSent) {
                 triggerPairingCode();
             }
-        }, 3800);
+        }, 3500);
+
+        // Prevent hung sockets from leaking temp folders on PaaS/VPS hosts
+        hardTimeout = setTimeout(() => {
+            if (!uploadedDone) {
+                if (!res.headersSent && !sentCode) {
+                    res.status(504).send({ code: "Pairing timed out. Please retry." });
+                }
+                stateRef.cleanup("timeout");
+            }
+        }, 180000);
     } catch (err) {
-        wipeDir(authDir);
-        if (inflightByNumber.get(num) === stateRef) {
-            inflightByNumber.delete(num);
-        }
+        stateRef.cleanup("init_error");
         if (!res.headersSent) {
             return res.status(503).send({
                 code: "Service Unavailable",
