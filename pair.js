@@ -22,6 +22,12 @@ const router = express.Router();
 const log = pino({ level: "silent" });
 const inflightByNumber = new Map();
 
+const BROWSER_PROFILES = [
+    () => Browsers.ubuntu("Chrome"),
+    () => Browsers.macOS("Desktop"),
+    () => Browsers.windows("Edge"),
+];
+
 function makeDir(dir) {
     fs.mkdirSync(dir, { recursive: true });
 }
@@ -92,41 +98,37 @@ async function sendSessionMessage(sock, num, sessionId) {
     return false;
 }
 
-function waitForSocketOpen(sock, timeoutMs = 12000) {
-    return new Promise((resolve) => {
-        if (sock?.ws?.readyState === 1) return resolve(true);
-        const start = Date.now();
-        const timer = setInterval(() => {
-            if (sock?.ws?.readyState === 1) {
-                clearInterval(timer);
-                resolve(true);
-            } else if (Date.now() - start >= timeoutMs) {
-                clearInterval(timer);
-                resolve(false);
-            }
-        }, 250);
-    });
+function getDisconnectCode(lastDisconnect) {
+    return (
+        lastDisconnect?.error?.output?.statusCode ??
+        lastDisconnect?.error?.statusCode ??
+        null
+    );
 }
 
 router.get("/", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Accel-Buffering", "no");
+
     const rawNumber = String(req.query?.number || "");
     const digits = rawNumber.replace(/\D/g, "");
     const phone = pn(digits.startsWith("+") ? digits : `+${digits}`);
 
     if (!digits || !phone.isValid()) {
-        return res.status(400).send({
-            code: "Invalid phone number. Enter country code + number without + or spaces.",
+        return res.status(400).json({
+            error: "Invalid phone number. Enter country code + number without + or spaces.",
         });
     }
 
     const num = phone.getNumber("e164").replace("+", "");
+    const retryCount = Math.min(Number(req.query?.retry || 0) || 0, 2);
+    const browserFactory = BROWSER_PROFILES[retryCount % BROWSER_PROFILES.length];
 
     if (inflightByNumber.has(num)) {
-        const prev = inflightByNumber.get(num);
-        prev.cleanup("superseded");
+        inflightByNumber.get(num).cleanup("superseded");
     }
 
-    const authDir = path.join(os.tmpdir(), `rahul-ai-${num}-${Date.now()}`);
+    const authDir = path.join(os.tmpdir(), `rahul-ai-v2-${num}-${Date.now()}`);
     makeDir(authDir);
 
     let sock = null;
@@ -134,9 +136,16 @@ router.get("/", async (req, res) => {
     let requestingCode = false;
     let uploadedDone = false;
     let finished = false;
+    let restartCount = 0;
     let codeTimer = null;
     let hardTimeout = null;
     let saveQueue = Promise.resolve();
+
+    const sendOnce = (status, body) => {
+        if (!res.headersSent && !res.writableEnded) {
+            res.status(status).json(body);
+        }
+    };
 
     const stateRef = {
         aborted: false,
@@ -150,19 +159,13 @@ router.get("/", async (req, res) => {
             if (inflightByNumber.get(num) === stateRef) {
                 inflightByNumber.delete(num);
             }
-            const delayMs = reason === "superseded" ? 100 : 1500;
+            const waitMs = reason === "superseded" ? 50 : 1200;
             setTimeout(() => {
-                try {
-                    sock?.ev?.removeAllListeners?.();
-                } catch {}
-                try {
-                    sock?.ws?.close?.();
-                } catch {}
-                try {
-                    sock?.end?.(new Error(reason));
-                } catch {}
+                try { sock?.ev?.removeAllListeners?.(); } catch {}
+                try { sock?.ws?.close?.(); } catch {}
+                try { sock?.end?.(new Error(reason)); } catch {}
                 wipeDir(authDir);
-            }, delayMs);
+            }, waitMs);
         },
     };
 
@@ -179,7 +182,7 @@ router.get("/", async (req, res) => {
         return saveQueue;
     };
 
-    try {
+    const createSocket = async () => {
         const { state, saveCreds } = await useMultiFileAuthState(authDir);
 
         let version;
@@ -187,7 +190,7 @@ router.get("/", async (req, res) => {
             ({ version } = await fetchLatestBaileysVersion());
         } catch {}
 
-        sock = makeWASocket({
+        const instance = makeWASocket({
             ...(version ? { version } : {}),
             auth: {
                 creds: state.creds,
@@ -195,89 +198,86 @@ router.get("/", async (req, res) => {
             },
             logger: log,
             printQRInTerminal: false,
-            // WhatsApp pairing codes work more reliably with desktop/MacOS browser tuple
-            browser: Browsers.macOS("Safari"),
+            browser: browserFactory(),
             markOnlineOnConnect: false,
             syncFullHistory: false,
             generateHighQualityLinkPreview: false,
-            connectTimeoutMs: 60000,
-            defaultQueryTimeoutMs: 60000,
-            keepAliveIntervalMs: 25000,
+            connectTimeoutMs: 45000,
+            defaultQueryTimeoutMs: 45000,
+            keepAliveIntervalMs: 20000,
         });
 
-        sock.ev.on("creds.update", () => {
-            enqueueSaveCreds(saveCreds);
-        });
+        instance.ev.on("creds.update", () => enqueueSaveCreds(saveCreds));
 
-        const triggerPairingCode = async () => {
+        const requestCodeSafe = async () => {
             if (
                 stateRef.aborted ||
                 sentCode ||
                 requestingCode ||
                 res.headersSent ||
-                sock?.authState?.creds?.registered
+                instance?.authState?.creds?.registered
             ) {
                 return;
             }
             requestingCode = true;
 
             try {
-                const wsReady = await waitForSocketOpen(sock, 12000);
-                if (!wsReady || stateRef.aborted || res.headersSent) {
-                    requestingCode = false;
-                    return;
+                // Wait briefly for WS open state without hanging the HTTP request
+                for (let i = 0; i < 24; i++) {
+                    if (stateRef.aborted || res.headersSent) break;
+                    if (instance?.ws?.readyState === 1) break;
+                    await delay(250);
                 }
 
-                await delay(1500);
+                await delay(1200);
 
                 let lastErr = null;
-                for (let attempt = 1; attempt <= 3; attempt++) {
+                for (let attempt = 1; attempt <= 2; attempt++) {
                     if (stateRef.aborted || sentCode || res.headersSent) break;
                     try {
-                        const rawCode = await sock.requestPairingCode(num);
-                        const clean = String(rawCode || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
-                        const formatted = clean.match(/.{1,4}/g)?.join("-") || rawCode;
-
+                        const rawCode = await instance.requestPairingCode(num);
+                        const clean = String(rawCode || "")
+                            .replace(/[^A-Z0-9]/gi, "")
+                            .toUpperCase();
                         if (!clean) throw new Error("Empty pairing code");
 
+                        const formatted = clean.match(/.{1,4}/g)?.join("-") || clean;
                         sentCode = true;
                         requestingCode = false;
-                        res.status(200).send({ code: formatted, number: num });
+                        sendOnce(200, { code: formatted, number: num, retryable: true });
                         return;
                     } catch (err) {
                         lastErr = err;
-                        await delay(1200 * attempt);
+                        await delay(900 * attempt);
                     }
                 }
 
                 requestingCode = false;
-                if (!res.headersSent && !sentCode) {
-                    res.status(503).send({
-                        code: "Failed to get pairing code. Check the number and retry.",
-                        detail: lastErr?.output?.statusCode || lastErr?.message || "Pairing rejected",
+                if (!sentCode) {
+                    sendOnce(503, {
+                        error: "WhatsApp rejected pairing code handshake.",
+                        detail: lastErr?.output?.statusCode || lastErr?.message || "handshake_failed",
+                        retryable: true,
                     });
+                    stateRef.cleanup("pairing_failed");
                 }
-                stateRef.cleanup("pairing_failed");
             } catch (err) {
                 requestingCode = false;
-                if (!res.headersSent && !sentCode) {
-                    res.status(503).send({
-                        code: "Pairing request error.",
-                        detail: err?.message || "Unknown error",
-                    });
-                }
+                sendOnce(503, {
+                    error: "Pairing request failed.",
+                    detail: err?.message || "unknown_error",
+                    retryable: true,
+                });
                 stateRef.cleanup("pairing_error");
             }
         };
 
-        sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
+        instance.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
             if (stateRef.aborted) return;
 
             if ((qr || connection === "connecting") && !sentCode && !requestingCode) {
                 if (codeTimer) clearTimeout(codeTimer);
-                codeTimer = setTimeout(() => {
-                    triggerPairingCode();
-                }, 800);
+                codeTimer = setTimeout(requestCodeSafe, 700);
             }
 
             if (connection === "open") {
@@ -298,54 +298,86 @@ router.get("/", async (req, res) => {
                         ? `RAHUL-AI~${megaId}`
                         : `RAHUL-AI-Z~${zlib.deflateRawSync(credsBuffer).toString("base64url")}`;
 
-                    await sendSessionMessage(sock, num, sessionId);
+                    await sendSessionMessage(instance, num, sessionId);
                 }
 
                 stateRef.cleanup("session_sent");
             }
 
             if (connection === "close") {
-                const status = lastDisconnect?.error?.output?.statusCode;
-                const isLoggedOut = status === DisconnectReason.loggedOut || status === 401;
+                const code = getDisconnectCode(lastDisconnect);
+                const isLoggedOut = code === DisconnectReason.loggedOut || code === 401;
+                const shouldRestart =
+                    !uploadedDone &&
+                    !isLoggedOut &&
+                    restartCount < 1 &&
+                    (code === DisconnectReason.restartRequired ||
+                        code === 515 ||
+                        code === 408 ||
+                        code === 428);
 
-                if (!res.headersSent && !sentCode) {
-                    res.status(503).send({
-                        code: isLoggedOut
-                            ? "Session rejected by WhatsApp (401). Try again later."
-                            : "Connection closed before pairing code was generated.",
-                        detail: `Closed (${status || "unknown"})`,
+                if (shouldRestart) {
+                    restartCount += 1;
+                    requestingCode = false;
+                    try { instance.ws?.close?.(); } catch {}
+                    await delay(1200);
+                    if (!stateRef.aborted) {
+                        sock = await createSocket();
+                    }
+                    return;
+                }
+
+                if (!sentCode) {
+                    sendOnce(503, {
+                        error: isLoggedOut
+                            ? "WhatsApp logged out / blocked session (401)."
+                            : "WhatsApp handshake closed before pairing code.",
+                        detail: `close_${code ?? "unknown"}`,
+                        retryable: !isLoggedOut,
                     });
                 }
 
                 if (!uploadedDone) {
-                    stateRef.cleanup(`close_${status || "unknown"}`);
+                    stateRef.cleanup(`close_${code ?? "unknown"}`);
                 }
             }
         });
 
         codeTimer = setTimeout(() => {
-            if (!sentCode && !requestingCode && !res.headersSent) {
-                triggerPairingCode();
+            if (!sentCode && !requestingCode) {
+                requestCodeSafe();
             }
-        }, 3500);
+        }, 3000);
 
-        // Prevent hung sockets from leaking temp folders on PaaS/VPS hosts
+        return instance;
+    };
+
+    try {
+        sock = await createSocket();
+
+        // Render / PaaS hard cap to prevent hung sockets
+        req.on("close", () => {
+            if (!uploadedDone && !sentCode) {
+                stateRef.cleanup("client_disconnected");
+            }
+        });
+
         hardTimeout = setTimeout(() => {
             if (!uploadedDone) {
-                if (!res.headersSent && !sentCode) {
-                    res.status(504).send({ code: "Pairing timed out. Please retry." });
-                }
+                sendOnce(504, {
+                    error: "Handshake timed out on server.",
+                    retryable: true,
+                });
                 stateRef.cleanup("timeout");
             }
-        }, 180000);
+        }, 120000);
     } catch (err) {
         stateRef.cleanup("init_error");
-        if (!res.headersSent) {
-            return res.status(503).send({
-                code: "Service Unavailable",
-                detail: err?.message || "Init failed",
-            });
-        }
+        sendOnce(503, {
+            error: "Service unavailable.",
+            detail: err?.message || "init_failed",
+            retryable: true,
+        });
     }
 });
 
