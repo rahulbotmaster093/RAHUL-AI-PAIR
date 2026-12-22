@@ -1,5 +1,7 @@
 import express from "express";
 import fs from "fs";
+import path from "path";
+import os from "os";
 import zlib from "zlib";
 import { Readable } from "stream";
 import pino from "pino";
@@ -17,13 +19,17 @@ import { upload } from "./mega.js";
 
 const router = express.Router();
 
-function removeFile(FilePath) {
+const activeSessions = new Map();
+
+function ensureDir(dirPath) {
+    fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function removeFile(filePath) {
     try {
-        if (!fs.existsSync(FilePath)) return false;
-        fs.rmSync(FilePath, { recursive: true, force: true });
-    } catch (e) {
-        console.error("Error removing file:", e);
-    }
+        if (!fs.existsSync(filePath)) return false;
+        fs.rmSync(filePath, { recursive: true, force: true });
+    } catch {}
 }
 
 function extractMegaId(result) {
@@ -58,13 +64,16 @@ async function sendSessionToUser(sock, num, text) {
 }
 
 async function uploadToMegaSafe(credsPath, credsBuffer, fileName) {
-    const streamWithSize = Readable.from(credsBuffer);
-    streamWithSize.size = credsBuffer.length;
+    const makeStream = () => {
+        const s = Readable.from(credsBuffer);
+        s.size = credsBuffer.length;
+        return s;
+    };
 
     const attempts = [
-        () => upload(streamWithSize, fileName),
-        () => upload({ stream: streamWithSize, name: fileName, size: credsBuffer.length }),
-        () => upload(fs.createReadStream(credsPath), { name: fileName, size: credsBuffer.length }),
+        () => upload(credsPath, fileName),
+        () => upload(makeStream(), fileName),
+        () => upload({ stream: makeStream(), name: fileName, size: credsBuffer.length }),
     ];
 
     for (const fn of attempts) {
@@ -77,9 +86,7 @@ async function uploadToMegaSafe(credsPath, credsBuffer, fileName) {
             ]);
             const id = extractMegaId(res);
             if (id) return id;
-        } catch (err) {
-            console.error("MEGA upload attempt err:", err?.code || err?.message || err);
-        }
+        } catch {}
     }
     return null;
 }
@@ -93,9 +100,6 @@ router.get("/", async (req, res) => {
     }
 
     let num = String(rawNum).replace(/[^0-9]/g, "");
-    const dirs = `./${num || "session"}`;
-    removeFile(dirs);
-
     const phone = pn("+" + num);
     if (!phone.isValid()) {
         return res.status(400).send({
@@ -104,12 +108,35 @@ router.get("/", async (req, res) => {
     }
     num = phone.getNumber("e164").replace("+", "");
 
+    if (activeSessions.has(num)) {
+        const prev = activeSessions.get(num);
+        prev.cancelled = true;
+        activeSessions.delete(num);
+    }
+
+    const sessionState = { cancelled: false };
+    activeSessions.set(num, sessionState);
+
+    const dirs = path.join(os.tmpdir(), `rahul-pair-${num}-${Date.now()}`);
+    ensureDir(dirs);
+
     let isPaired = false;
     let isUploading = false;
     let reconnectCount = 0;
 
     async function initiateSession() {
+        if (sessionState.cancelled) return;
+        ensureDir(dirs);
+
         const { state, saveCreds } = await useMultiFileAuthState(dirs);
+
+        const safeSaveCreds = async () => {
+            if (sessionState.cancelled || isUploading) return;
+            ensureDir(dirs);
+            try {
+                await saveCreds();
+            } catch {}
+        };
 
         try {
             const { version } = await fetchLatestBaileysVersion();
@@ -119,11 +146,11 @@ router.get("/", async (req, res) => {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(
                         state.keys,
-                        pino({ level: "fatal" }).child({ level: "fatal" }),
+                        pino({ level: "silent" }),
                     ),
                 },
                 printQRInTerminal: false,
-                logger: pino({ level: "fatal" }).child({ level: "fatal" }),
+                logger: pino({ level: "silent" }),
                 browser: Browsers.windows("Chrome"),
                 markOnlineOnConnect: false,
                 generateHighQualityLinkPreview: false,
@@ -134,24 +161,22 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
-            sock.ev.on("creds.update", saveCreds);
+            sock.ev.on("creds.update", safeSaveCreds);
 
             sock.ev.on("connection.update", async (update) => {
                 const { connection, lastDisconnect, isNewLogin } = update;
 
                 if (connection === "open") {
-                    if (isUploading) return;
+                    if (isUploading || sessionState.cancelled) return;
                     isUploading = true;
                     isPaired = true;
                     reconnectCount = 0;
 
-                    console.log("✅ Connected successfully!");
                     await delay(1500);
-                    await saveCreds();
+                    await safeSaveCreds();
 
-                    const credsPath = `${dirs}/creds.json`;
+                    const credsPath = path.join(dirs, "creds.json");
                     if (!fs.existsSync(credsPath)) {
-                        console.error("❌ creds.json not found at:", credsPath);
                         isUploading = false;
                         return;
                     }
@@ -160,26 +185,18 @@ router.get("/", async (req, res) => {
                     const fileName = `creds_${num}_${Date.now()}.json`;
 
                     try {
-                        console.log("📱 Uploading session to MEGA...");
                         const megaId = await uploadToMegaSafe(credsPath, credsBuffer, fileName);
 
                         if (megaId) {
                             const sessionId = `RAHUL-AI~${megaId}`;
                             await sendSessionToUser(sock, num, sessionId);
-                            await sendSessionToUser(
-                                sock,
-                                num,
-                                "👆 *Short RAHUL-AI SESSION_ID* — Koyeb env madhe tak.",
-                            );
-                            console.log("📄 Short Session ID sent:", sessionId);
                         } else {
                             const gz = zlib.deflateRawSync(credsBuffer).toString("base64url");
                             await sendSessionToUser(sock, num, `RAHUL-AI-Z~${gz}`);
-                            console.log("📄 Compressed fallback session sent");
                         }
-                    } catch (sendErr) {
-                        console.error("❌ Send session error:", sendErr?.message || sendErr);
                     } finally {
+                        sessionState.cancelled = true;
+                        activeSessions.delete(num);
                         await delay(1500);
                         removeFile(dirs);
                         isUploading = false;
@@ -191,19 +208,16 @@ router.get("/", async (req, res) => {
                 }
 
                 if (connection === "close") {
-                    if (isUploading) return;
+                    if (isUploading || sessionState.cancelled) return;
                     const statusCode = lastDisconnect?.error?.output?.statusCode;
 
                     if (statusCode === 401) {
-                        console.log("❌ Logged out from WhatsApp. Need to generate new pair code.");
                         removeFile(dirs);
                     } else if (!isPaired && reconnectCount < 2) {
                         reconnectCount += 1;
-                        console.log(`🔁 Connection closed (code: ${statusCode || "unknown"}) — retrying...`);
                         await delay(1500);
                         initiateSession();
                     } else if (!isPaired) {
-                        console.log("⚠️ Pairing socket closed repeatedly; stopping retry loop.");
                         removeFile(dirs);
                     }
                 }
@@ -217,11 +231,9 @@ router.get("/", async (req, res) => {
                     let code = await sock.requestPairingCode(cleanNum);
                     code = code?.match(/.{1,4}/g)?.join("-") || code;
                     if (!res.headersSent) {
-                        console.log({ num: cleanNum, code });
                         await res.send({ code });
                     }
-                } catch (error) {
-                    console.error("Error requesting pairing code:", error);
+                } catch {
                     if (!res.headersSent) {
                         res.status(503).send({
                             code: "Failed to get pairing code. Please check your phone number and try again.",
@@ -230,8 +242,7 @@ router.get("/", async (req, res) => {
                     removeFile(dirs);
                 }
             }
-        } catch (err) {
-            console.error("Error initializing session:", err);
+        } catch {
             if (!res.headersSent) {
                 res.status(503).send({ code: "Service Unavailable" });
             }
@@ -243,13 +254,13 @@ router.get("/", async (req, res) => {
 });
 
 process.on("SIGTERM", () => {
-    console.log("⚠️ Received SIGTERM — shutting down cleanly");
     process.exit(0);
 });
 
 process.on("uncaughtException", (err) => {
     const e = String(err);
     if (
+        e.includes("ENOENT") ||
         e.includes("conflict") ||
         e.includes("not-authorized") ||
         e.includes("Socket connection timeout") ||
@@ -263,7 +274,7 @@ process.on("uncaughtException", (err) => {
     ) {
         return;
     }
-    console.log("Caught exception: ", err);
+    console.log("Caught exception:", err);
 });
 
 export default router;
