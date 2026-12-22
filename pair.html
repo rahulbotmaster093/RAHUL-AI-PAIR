@@ -10,17 +10,19 @@
     />
     <style>
       :root {
-        --primary-color: #1a1a2e;
-        --secondary-color: #16213e;
-        --accent-color: #0f3460;
-        --text-color: #f1f1f1;
-        --background-color: #121212;
-        --hover-color: #2d2d44;
-        --border-color: rgba(255, 255, 255, 0.08);
-        --gradient-primary: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        --gradient-secondary: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-        --success-color: #4ade80;
-        --card-bg: rgba(255, 255, 255, 0.02);
+        --bg-base: #090d10;
+        --surface-1: #10171c;
+        --surface-2: #162027;
+        --surface-3: #1d2a33;
+        --border-subtle: #25343f;
+        --border-focus: #14b8a6;
+        --text-main: #eef6f5;
+        --text-muted: #8ea4ab;
+        --accent-mint: #14b8a6;
+        --accent-amber: #f59e0b;
+        --accent-coral: #fb7185;
+        --success-color: #34d399;
+        --grad-action: linear-gradient(135deg, #0d9488 0%, #0284c7 100%);
       }
 
       * {
@@ -31,238 +33,195 @@
 
       body {
         font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
-        background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
-        color: var(--text-color);
+        background:
+          radial-gradient(circle at 12% 10%, rgba(20, 184, 166, 0.08), transparent 42%),
+          radial-gradient(circle at 88% 90%, rgba(2, 132, 199, 0.08), transparent 45%),
+          var(--bg-base);
+        color: var(--text-main);
         min-height: 100vh;
         display: flex;
         justify-content: center;
         align-items: center;
-        padding: 15px;
-        backdrop-filter: blur(20px);
+        padding: 16px;
+      }
+
+      @keyframes cardEnter {
+        from {
+          opacity: 0;
+          transform: translateY(16px) scale(0.985);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      @keyframes floatIcon {
+        0%, 100% {
+          transform: translateY(0px);
+        }
+        50% {
+          transform: translateY(-4px);
+        }
+      }
+
+      @keyframes shimmerSweep {
+        0% {
+          transform: translateX(-120%) skewX(-18deg);
+        }
+        100% {
+          transform: translateX(240%) skewX(-18deg);
+        }
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes pulseDot {
+        0%, 100% {
+          opacity: 0.45;
+          transform: scale(0.9);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1.15);
+        }
       }
 
       .container {
         width: 100%;
         max-width: 450px;
-        background: var(--card-bg);
-        border-radius: 24px;
+        background: var(--surface-1);
+        border-radius: 22px;
         padding: 30px;
-        box-shadow:
-          0 20px 60px rgba(0, 0, 0, 0.5),
-          0 0 0 1px rgba(255, 255, 255, 0.05),
-          inset 0 1px 0 rgba(255, 255, 255, 0.1);
-        backdrop-filter: blur(10px);
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        position: relative;
-        overflow: hidden;
-      }
-
-      .container::before {
-        content: "";
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+        border: 1px solid var(--border-subtle);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        animation: cardEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
       }
 
       .header {
         text-align: center;
-        margin-bottom: 30px;
-        position: relative;
+        margin-bottom: 26px;
       }
 
       .logo {
-        width: 80px;
-        height: 80px;
-        margin: 0 auto 20px;
-        background: var(--gradient-primary);
+        width: 76px;
+        height: 76px;
+        margin: 0 auto 18px;
+        background: var(--grad-action);
         border-radius: 20px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 32px;
-        color: white;
-        box-shadow:
-          0 10px 30px rgba(102, 126, 234, 0.4),
-          0 0 0 1px rgba(255, 255, 255, 0.1);
-        position: relative;
-        transform: perspective(1000px) rotateY(0deg);
-        transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+        font-size: 30px;
+        color: #f8fafc;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        animation: floatIcon 4.2s ease-in-out infinite;
+        transition: transform 0.25s ease;
       }
 
       .logo:hover {
-        transform: perspective(1000px) rotateY(10deg) scale(1.05);
-        box-shadow:
-          0 15px 40px rgba(102, 126, 234, 0.6),
-          0 0 0 1px rgba(255, 255, 255, 0.2);
-      }
-
-      .logo::after {
-        content: "";
-        position: absolute;
-        inset: 1px;
-        background: rgba(0, 0, 0, 0.2);
-        border-radius: 19px;
-        z-index: 1;
-      }
-
-      .logo i {
-        z-index: 2;
-        position: relative;
+        transform: scale(1.06) rotate(-2deg);
       }
 
       .title {
-        font-size: 28px;
+        font-size: 27px;
         font-weight: 800;
-        margin-bottom: 8px;
-        background: var(--gradient-primary);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-        letter-spacing: -0.5px;
+        margin-bottom: 6px;
+        color: var(--text-main);
+        letter-spacing: -0.4px;
       }
 
       .subtitle {
         font-size: 14px;
-        color: rgba(255, 255, 255, 0.6);
-        margin-bottom: 25px;
-        font-weight: 400;
-        letter-spacing: 0.3px;
+        color: var(--text-muted);
+        margin-bottom: 20px;
       }
 
       .social-icons {
         display: flex;
         justify-content: center;
-        gap: 15px;
-        margin-bottom: 25px;
+        gap: 12px;
       }
 
       .social-icons a {
-        width: 46px;
-        height: 46px;
-        border-radius: 14px;
+        width: 44px;
+        height: 44px;
+        border-radius: 13px;
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #fff;
-        font-size: 18px;
+        color: var(--text-main);
+        font-size: 17px;
         text-decoration: none;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        background: rgba(255, 255, 255, 0.05);
-        backdrop-filter: blur(10px);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        position: relative;
-        overflow: hidden;
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+        transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
       }
 
-      .social-icons a::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: currentColor;
-        opacity: 0.1;
-        transition: opacity 0.3s ease;
+      .social-icons a.youtube:hover {
+        border-color: #ef4444;
+        color: #f87171;
       }
-
-      .social-icons a.youtube {
-        color: #ff0000;
+      .social-icons a.telegram:hover {
+        border-color: #38bdf8;
+        color: #38bdf8;
       }
-      .social-icons a.telegram {
-        color: #0088cc;
+      .social-icons a.whatsapp:hover {
+        border-color: #34d399;
+        color: #34d399;
       }
-      .social-icons a.whatsapp {
-        color: #25d366;
-      }
-      .social-icons a.github {
+      .social-icons a.github:hover {
+        border-color: #cbd5e1;
         color: #ffffff;
       }
 
       .social-icons a:hover {
-        transform: translateY(-3px) scale(1.05);
-        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
-        border-color: rgba(255, 255, 255, 0.2);
+        transform: translateY(-3px);
+        background: var(--surface-3);
       }
 
-      .social-icons a:hover::before {
-        opacity: 0.15;
-      }
-
-      /* Toggle Switch Styles */
       .toggle-container {
         display: flex;
-        align-items: center;
-        justify-content: center;
-        margin-bottom: 25px;
-        background: rgba(255, 255, 255, 0.03);
-        border-radius: 16px;
-        padding: 4px;
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.02);
-        position: relative;
+        gap: 6px;
+        margin-bottom: 22px;
+        background: var(--surface-2);
+        border-radius: 15px;
+        padding: 5px;
+        border: 1px solid var(--border-subtle);
       }
 
       .toggle-option {
         flex: 1;
-        padding: 14px 20px;
+        padding: 12px 16px;
         text-align: center;
         cursor: pointer;
-        border-radius: 12px;
+        border-radius: 11px;
         font-size: 14px;
         font-weight: 600;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        position: relative;
-        z-index: 1;
-        color: rgba(255, 255, 255, 0.5);
-        backdrop-filter: blur(10px);
-      }
-
-      .toggle-option.active {
-        background: var(--gradient-primary);
-        color: white;
-        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
-      }
-
-      .toggle-option:not(.active):hover {
-        color: rgba(255, 255, 255, 0.8);
-        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-muted);
+        transition: background 0.25s ease, color 0.25s ease, transform 0.15s ease;
       }
 
       .toggle-option i {
-        margin-right: 8px;
+        margin-right: 7px;
       }
 
-      .copy-btn {
-        width: 100%;
-        padding: 16px;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1.5px solid rgba(255, 255, 255, 0.08);
-        border-radius: 16px;
-        font-size: 15px;
-        font-weight: 600;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        color: rgba(255, 255, 255, 0.8);
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        backdrop-filter: blur(10px);
-        margin-top: 20px;
+      .toggle-option.active {
+        background: var(--grad-action);
+        color: #ffffff;
       }
 
-      .copy-btn:hover {
-        background: rgba(255, 255, 255, 0.08);
-        border-color: rgba(255, 255, 255, 0.15);
-        transform: translateY(-2px);
-        box-shadow: 0 8px 25px rgba(0, 0, 0, 0.2);
-        color: white;
+      .toggle-option:not(.active):hover {
+        color: var(--text-main);
+        background: var(--surface-3);
       }
 
       .input-group {
-        margin-bottom: 25px;
-        transition: all 0.3s ease;
+        margin-bottom: 20px;
       }
 
       .input-group.hidden {
@@ -271,147 +230,148 @@
 
       .input-label {
         display: block;
-        margin-bottom: 10px;
+        margin-bottom: 9px;
         font-weight: 600;
-        font-size: 14px;
-        color: rgba(255, 255, 255, 0.8);
-        letter-spacing: 0.5px;
+        font-size: 13.5px;
+        color: var(--text-muted);
       }
 
       .input-field {
         width: 100%;
-        padding: 16px 20px;
-        border: 1.5px solid rgba(255, 255, 255, 0.08);
-        border-radius: 16px;
-        background: rgba(255, 255, 255, 0.03);
-        color: var(--text-color);
+        padding: 15px 18px;
+        border: 1.5px solid var(--border-subtle);
+        border-radius: 14px;
+        background: var(--surface-2);
+        color: var(--text-main);
         font-size: 15px;
         font-weight: 500;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        backdrop-filter: blur(10px);
+        transition: border-color 0.2s ease, background 0.2s ease;
       }
 
       .input-field::placeholder {
-        color: rgba(255, 255, 255, 0.3);
+        color: #60757d;
       }
 
       .input-field:focus {
         outline: none;
-        border-color: rgba(102, 126, 234, 0.5);
-        box-shadow:
-          0 0 0 3px rgba(102, 126, 234, 0.1),
-          0 4px 20px rgba(0, 0, 0, 0.2);
-        background: rgba(255, 255, 255, 0.05);
+        border-color: var(--border-focus);
+        background: var(--surface-3);
       }
 
       .generate-btn {
         width: 100%;
-        padding: 18px;
-        background: var(--gradient-primary);
+        padding: 17px;
+        background: var(--grad-action);
         border: none;
-        border-radius: 16px;
-        color: white;
-        font-size: 16px;
+        border-radius: 14px;
+        color: #ffffff;
+        font-size: 15.5px;
         font-weight: 700;
         cursor: pointer;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        margin-bottom: 20px;
-        letter-spacing: 0.5px;
+        margin-bottom: 18px;
         position: relative;
         overflow: hidden;
+        transition: transform 0.2s ease, opacity 0.2s ease;
       }
 
-      .generate-btn::before {
+      .generate-btn::after {
         content: "";
         position: absolute;
         top: 0;
-        left: -100%;
-        width: 100%;
+        left: 0;
+        width: 45%;
         height: 100%;
-        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
-        transition: 0.5s;
+        background: rgba(255, 255, 255, 0.2);
+        animation: shimmerSweep 3.2s ease-in-out infinite;
+        pointer-events: none;
       }
 
-      .generate-btn:hover {
-        transform: translateY(-3px);
-        box-shadow:
-          0 15px 40px rgba(102, 126, 234, 0.4),
-          0 0 0 1px rgba(255, 255, 255, 0.1);
+      .generate-btn:hover:not(:disabled) {
+        transform: translateY(-2px);
       }
 
-      .generate-btn:hover::before {
-        left: 100%;
+      .generate-btn:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
       }
 
       .generate-btn.hidden {
         display: none;
       }
 
-      .code-display {
-        background: rgba(255, 255, 255, 0.03);
-        padding: 20px;
-        border-radius: 16px;
+      .loading {
+        display: none;
         text-align: center;
-        font-size: 18px;
+        margin: 14px 0 18px;
+        color: var(--accent-mint);
+        font-size: 13.5px;
+      }
+
+      .loading i {
+        font-size: 22px;
+        animation: spin 0.9s linear infinite;
+        margin-right: 8px;
+      }
+
+      .status-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent-amber);
+        margin-right: 6px;
+        animation: pulseDot 1.2s ease-in-out infinite;
+      }
+
+      .code-display {
+        background: var(--surface-2);
+        padding: 19px;
+        border-radius: 14px;
+        text-align: center;
+        font-size: 17px;
         font-weight: 700;
-        margin-bottom: 20px;
-        min-height: 60px;
+        margin-bottom: 16px;
+        min-height: 62px;
         display: flex;
         align-items: center;
         justify-content: center;
-        border: 1.5px solid rgba(255, 255, 255, 0.08);
-        backdrop-filter: blur(10px);
+        border: 1.5px solid var(--border-subtle);
         font-family: "Courier New", monospace;
-        letter-spacing: 2px;
+        letter-spacing: 1.5px;
+        color: var(--text-muted);
+        transition: border-color 0.25s ease;
+      }
+
+      .code-display.has-code {
+        border-color: rgba(52, 211, 153, 0.45);
         color: var(--success-color);
-        box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.1);
       }
 
       .qr-display {
-        background: rgba(255, 255, 255, 0.03);
-        padding: 30px;
-        border-radius: 16px;
+        background: var(--surface-2);
+        padding: 26px;
+        border-radius: 14px;
         text-align: center;
-        margin-bottom: 20px;
-        border: 1.5px solid rgba(255, 255, 255, 0.08);
-        backdrop-filter: blur(10px);
+        margin-bottom: 16px;
+        border: 1.5px solid var(--border-subtle);
         display: none;
-        position: relative;
-        overflow: hidden;
-      }
-
-      .qr-display::before {
-        content: "";
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background: var(--gradient-primary);
-        opacity: 0.05;
-        z-index: 0;
+        animation: cardEnter 0.3s ease both;
       }
 
       .qr-image {
-        max-width: 280px;
-        max-height: 280px;
-        margin: 0 auto 20px;
-        border-radius: 16px;
-        box-shadow:
-          0 15px 35px rgba(0, 0, 0, 0.3),
-          0 0 0 1px rgba(255, 255, 255, 0.05);
-        position: relative;
-        z-index: 1;
-        background: white;
-        padding: 15px;
+        max-width: 250px;
+        max-height: 250px;
+        margin: 0 auto 16px;
+        border-radius: 14px;
+        background: #ffffff;
+        padding: 12px;
+        display: block;
       }
 
       .qr-instructions {
-        font-size: 14px;
-        color: rgba(255, 255, 255, 0.7);
+        font-size: 13.5px;
+        color: var(--text-muted);
         line-height: 1.6;
-        position: relative;
-        z-index: 1;
       }
 
       .success-message {
@@ -419,114 +379,61 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 12px;
-        font-size: 18px;
-        text-shadow: 0 2px 10px rgba(74, 222, 128, 0.3);
+        gap: 10px;
+        font-size: 17px;
       }
 
       .error-message {
-        color: #ff6b6b;
+        color: var(--accent-coral);
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 12px;
-        font-size: 16px;
-        text-shadow: 0 2px 10px rgba(255, 107, 107, 0.2);
+        gap: 10px;
+        font-size: 14.5px;
+        letter-spacing: 0.2px;
+        font-family: "Inter", sans-serif;
       }
 
-      .loading {
-        display: none;
-        text-align: center;
-        margin: 20px 0;
+      .copy-btn {
+        width: 100%;
+        padding: 15px;
+        background: var(--surface-2);
+        border: 1.5px solid var(--border-subtle);
+        border-radius: 14px;
+        font-size: 14.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        color: var(--text-main);
+        transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
       }
 
-      .loading i {
-        font-size: 28px;
-        background: var(--gradient-primary);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-        animation: spin 1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-      }
-
-      @keyframes spin {
-        0% {
-          transform: rotate(0deg);
-        }
-        100% {
-          transform: rotate(360deg);
-        }
+      .copy-btn:hover {
+        background: var(--surface-3);
+        border-color: var(--accent-mint);
+        transform: translateY(-1px);
       }
 
       .footer {
         text-align: center;
-        margin-top: 25px;
+        margin-top: 22px;
         font-size: 12px;
-        color: rgba(255, 255, 255, 0.4);
-        padding-top: 20px;
-        border-top: 1px solid rgba(255, 255, 255, 0.05);
-        letter-spacing: 0.5px;
-      }
-
-      .footer p {
-        opacity: 0.7;
-        transition: opacity 0.3s ease;
-      }
-
-      .footer p:hover {
-        opacity: 1;
+        color: var(--text-muted);
+        padding-top: 16px;
+        border-top: 1px solid var(--border-subtle);
       }
 
       @media (max-width: 480px) {
         .container {
-          padding: 25px;
-          border-radius: 20px;
-          max-width: 400px;
-        }
-
-        .code-display {
-          font-size: 17px;
-          min-height: 55px;
-          padding: 18px;
-        }
-
-        .qr-image {
-          max-width: 240px;
-          max-height: 240px;
-        }
-
-        .qr-display {
-          padding: 25px;
-        }
-
-        .logo {
-          width: 70px;
-          height: 70px;
+          padding: 22px;
           border-radius: 18px;
         }
-
         .title {
-          font-size: 26px;
+          font-size: 24px;
         }
-      }
-
-      /* Subtle glow effect for container */
-      .container {
-        position: relative;
-      }
-
-      .container::after {
-        content: "";
-        position: absolute;
-        top: -1px;
-        left: -1px;
-        right: -1px;
-        bottom: -1px;
-        background: var(--gradient-primary);
-        border-radius: 25px;
-        z-index: -1;
-        opacity: 0.1;
-        filter: blur(15px);
       }
     </style>
   </head>
@@ -537,38 +444,21 @@
         <h1 class="title">RAHUL AI PAIR</h1>
         <p class="subtitle">Link your WhatsApp device</p>
         <div class="social-icons">
-          <a
-            href="https://youtube.com/@rahulhiran4733"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="youtube"
-            ><i class="fab fa-youtube"></i
-          ></a>
-          <a
-            href="https://t.me/rahulmasters9"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="telegram"
-            ><i class="fab fa-telegram"></i
-          ></a>
-          <a
-            href="https://wa.me/919356730236"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="whatsapp"
-            ><i class="fab fa-whatsapp"></i
-          ></a>
-          <a
-            href="https://github.com/rahulbotmaster093/RAHUL-AI"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="github"
-            ><i class="fab fa-github"></i
-          ></a>
+          <a href="https://youtube.com/@rahulhiran4733" target="_blank" rel="noopener noreferrer" class="youtube">
+            <i class="fab fa-youtube"></i>
+          </a>
+          <a href="https://t.me/rahulmasters9" target="_blank" rel="noopener noreferrer" class="telegram">
+            <i class="fab fa-telegram"></i>
+          </a>
+          <a href="https://wa.me/919356730236" target="_blank" rel="noopener noreferrer" class="whatsapp">
+            <i class="fab fa-whatsapp"></i>
+          </a>
+          <a href="https://github.com/rahulbotmaster093/RAHUL-AI" target="_blank" rel="noopener noreferrer" class="github">
+            <i class="fab fa-github"></i>
+          </a>
         </div>
       </div>
 
-      <!-- Toggle Switch -->
       <div class="toggle-container">
         <div class="toggle-option active" data-mode="pair">
           <i class="fas fa-key"></i> Pair Code
@@ -579,9 +469,7 @@
       </div>
 
       <div class="input-group" id="inputGroup">
-        <label class="input-label">
-          Enter your WhatsApp number with country code
-        </label>
+        <label class="input-label">Enter your WhatsApp number with country code</label>
         <input
           type="text"
           id="mobileNumber"
@@ -598,10 +486,11 @@
       </button>
 
       <div class="loading" id="loading">
-        <i class="fas fa-spinner"></i>
+        <span class="status-dot"></span>
+        <i class="fas fa-spinner"></i> Connecting to WhatsApp...
       </div>
 
-      <div class="code-display" id="codeDisplay">
+      <div class="code-display" id="codeDisplay" data-code="">
         Your pair code will appear here
       </div>
 
@@ -624,8 +513,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.0.0-alpha.1/axios.min.js"></script>
     <script>
       let currentMode = "pair";
+      let isRequestRunning = false;
 
-      // Toggle functionality
+      const api = axios.create({ timeout: 45000 });
+
       document.querySelectorAll(".toggle-option").forEach((option) => {
         option.addEventListener("click", function () {
           const mode = this.dataset.mode;
@@ -635,27 +526,27 @@
             .querySelectorAll(".toggle-option")
             .forEach((opt) => opt.classList.remove("active"));
           this.classList.add("active");
-
           currentMode = mode;
 
           const submitBtn = document.getElementById("submit");
           const inputGroup = document.getElementById("inputGroup");
+          const codeDisplay = document.getElementById("codeDisplay");
+
+          codeDisplay.dataset.code = "";
+          codeDisplay.classList.remove("has-code");
 
           if (mode === "pair") {
-            submitBtn.innerHTML =
-              '<i class="fas fa-key"></i> Generate Pair Code';
+            submitBtn.innerHTML = '<i class="fas fa-key"></i> Generate Pair Code';
             submitBtn.classList.remove("hidden");
             inputGroup.classList.remove("hidden");
+            codeDisplay.innerHTML = "Your pair code will appear here";
+            codeDisplay.style.display = "flex";
+            document.getElementById("qrDisplay").style.display = "none";
           } else {
             submitBtn.classList.add("hidden");
             inputGroup.classList.add("hidden");
             generateQRCode();
           }
-
-          document.getElementById("codeDisplay").innerHTML =
-            "Your pair code will appear here";
-          document.getElementById("qrDisplay").style.display = "none";
-          document.getElementById("codeDisplay").style.display = "flex";
         });
       });
 
@@ -665,29 +556,31 @@
         const loadingSpinner = document.getElementById("loading");
 
         loadingSpinner.style.display = "block";
-        codeDisplay.innerHTML = "";
+        codeDisplay.style.display = "none";
         qrDisplay.style.display = "none";
 
         try {
-          const response = await axios("/qr");
+          const response = await api.get("/qr");
+          const qrData = response?.data?.qr;
 
-          if (response.data.qr) {
-            document.getElementById("qrImage").src = response.data.qr;
+          if (qrData) {
+            document.getElementById("qrImage").src = qrData;
             const instructions = Array.isArray(response.data.instructions)
               ? response.data.instructions.join("<br>")
               : response.data.instructions || "Scan this QR code with your WhatsApp app";
             document.getElementById("qrInstructions").innerHTML = instructions;
             qrDisplay.style.display = "block";
-            codeDisplay.style.display = "none";
           } else {
             codeDisplay.innerHTML =
               '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Failed to generate QR code</div>';
             codeDisplay.style.display = "flex";
           }
         } catch (error) {
-          console.error("Error generating QR code:", error);
-          codeDisplay.innerHTML =
-            '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Error generating QR code. Please try again.</div>';
+          const msg =
+            error?.response?.data?.code ||
+            error?.response?.data?.error ||
+            "Error generating QR code. Please try again.";
+          codeDisplay.innerHTML = `<div class="error-message"><i class="fas fa-exclamation-circle"></i> ${msg}</div>`;
           codeDisplay.style.display = "flex";
         } finally {
           loadingSpinner.style.display = "none";
@@ -696,50 +589,69 @@
 
       document.getElementById("submit").addEventListener("click", async (e) => {
         e.preventDefault();
+        if (isRequestRunning) return;
 
+        const submitBtn = document.getElementById("submit");
         const mobileNumberInput = document.getElementById("mobileNumber");
         const codeDisplay = document.getElementById("codeDisplay");
         const qrDisplay = document.getElementById("qrDisplay");
         const loadingSpinner = document.getElementById("loading");
 
-        const mobileNumber = mobileNumberInput.value.trim();
-        if (!mobileNumber) {
+        const cleanNum = mobileNumberInput.value.replace(/[^0-9]/g, "");
+        if (cleanNum.length < 10) {
+          codeDisplay.dataset.code = "";
+          codeDisplay.classList.remove("has-code");
           codeDisplay.innerHTML =
-            '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Please enter your WhatsApp number</div>';
+            '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Please enter a valid WhatsApp number with country code</div>';
+          codeDisplay.style.display = "flex";
           return;
         }
 
+        isRequestRunning = true;
+        submitBtn.disabled = true;
         loadingSpinner.style.display = "block";
+        codeDisplay.dataset.code = "";
+        codeDisplay.classList.remove("has-code");
         codeDisplay.innerHTML = "";
         qrDisplay.style.display = "none";
 
         try {
-          const response = await axios(
-            `/pair?number=${mobileNumber.replace(/[^0-9]/g, "")}`
-          );
+          const response = await api.get(`/pair?number=${encodeURIComponent(cleanNum)}`);
+          const payload = response?.data || {};
+          const code = payload.code || payload.pairingCode || "";
 
-          const code = response.data.code || "Service Unavailable";
-          if (code === "Service Unavailable") {
-            codeDisplay.innerHTML =
-              '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Service Unavailable</div>';
+          if (!code || code === "Service Unavailable") {
+            codeDisplay.innerHTML = `<div class="error-message"><i class="fas fa-exclamation-circle"></i> ${code || "Service Unavailable"}</div>`;
           } else {
+            codeDisplay.dataset.code = String(code).trim();
+            codeDisplay.classList.add("has-code");
             codeDisplay.innerHTML = `<div class="success-message"><i class="fas fa-check-circle"></i> CODE: ${code}</div>`;
           }
           codeDisplay.style.display = "flex";
         } catch (error) {
-          console.error("Error generating code:", error);
-          codeDisplay.innerHTML =
-            '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Error generating code. Please try again.</div>';
+          const serverMsg =
+            error?.response?.data?.code ||
+            error?.response?.data?.error ||
+            error?.response?.data?.message;
+          const msg =
+            serverMsg ||
+            (error?.code === "ECONNABORTED"
+              ? "Server woke up slowly. Please tap Generate Pair Code once more."
+              : "Error generating code. Please try again.");
+
+          codeDisplay.innerHTML = `<div class="error-message"><i class="fas fa-exclamation-circle"></i> ${msg}</div>`;
           codeDisplay.style.display = "flex";
         } finally {
           loadingSpinner.style.display = "none";
+          submitBtn.disabled = false;
+          isRequestRunning = false;
         }
       });
 
       function copyCode() {
-        const codeText = document.getElementById("codeDisplay").innerText || "";
-        const code = codeText.replace(/^CODE:\s*/i, "").trim();
-        if (!code || code === "Your pair code will appear here") return;
+        const codeDisplay = document.getElementById("codeDisplay");
+        const code = (codeDisplay.dataset.code || "").trim();
+        if (!code) return;
 
         navigator.clipboard
           .writeText(code)
