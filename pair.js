@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import zlib from "zlib";
+import crypto from "crypto";
 import { Readable } from "stream";
 import pino from "pino";
 import pn from "awesome-phonenumber";
@@ -22,6 +23,10 @@ const router = express.Router();
 const log = pino({ level: "silent" });
 const inflightByNumber = new Map();
 
+// Short session cache (TTL: 30 minutes) so fallback sessions stay short
+const shortSessions = new Map();
+const SHORT_TTL_MS = 30 * 60 * 1000;
+
 const BROWSER_PROFILES = [
     () => Browsers.ubuntu("Chrome"),
     () => Browsers.macOS("Desktop"),
@@ -38,6 +43,15 @@ function wipeDir(dir) {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     } catch {}
+}
+
+function pruneExpiredSessions() {
+    const now = Date.now();
+    for (const [k, v] of shortSessions.entries()) {
+        if (now - v.createdAt > SHORT_TTL_MS) {
+            shortSessions.delete(k);
+        }
+    }
 }
 
 function extractMegaId(res) {
@@ -81,6 +95,21 @@ async function uploadSession(credsPath, credsBuffer, fileName) {
     return null;
 }
 
+function buildShortSessionId(num, megaId, credsBuffer) {
+    if (megaId) {
+        return `RAHUL-AI~${megaId}`;
+    }
+    pruneExpiredSessions();
+    const token = crypto.randomBytes(5).toString("hex"); // 10 chars
+    const compressed = zlib.deflateRawSync(credsBuffer).toString("base64url");
+    shortSessions.set(token, {
+        num,
+        data: compressed,
+        createdAt: Date.now(),
+    });
+    return `RAHUL-AI-S~${token}`;
+}
+
 async function sendSessionMessage(sock, num, sessionId) {
     const targets = [
         sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
@@ -105,6 +134,17 @@ function getDisconnectCode(lastDisconnect) {
         null
     );
 }
+
+// Fetch stored short session payload (for bot ensureSession when RAHUL-AI-S~ is used)
+router.get("/session/:token", (req, res) => {
+    pruneExpiredSessions();
+    const token = String(req.params?.token || "").trim();
+    const entry = shortSessions.get(token);
+    if (!entry) {
+        return res.status(404).json({ error: "Session expired or not found." });
+    }
+    return res.json({ token, data: entry.data });
+});
 
 router.get("/", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -222,7 +262,6 @@ router.get("/", async (req, res) => {
             requestingCode = true;
 
             try {
-                // Wait briefly for WS open state without hanging the HTTP request
                 for (let i = 0; i < 24; i++) {
                     if (stateRef.aborted || res.headersSent) break;
                     if (instance?.ws?.readyState === 1) break;
@@ -293,10 +332,7 @@ router.get("/", async (req, res) => {
                     const credsBuffer = fs.readFileSync(credsFile);
                     const fileName = `creds_${num}_${Date.now()}.json`;
                     const megaId = await uploadSession(credsFile, credsBuffer, fileName);
-
-                    const sessionId = megaId
-                        ? `RAHUL-AI~${megaId}`
-                        : `RAHUL-AI-Z~${zlib.deflateRawSync(credsBuffer).toString("base64url")}`;
+                    const sessionId = buildShortSessionId(num, megaId, credsBuffer);
 
                     await sendSessionMessage(instance, num, sessionId);
                 }
@@ -355,7 +391,6 @@ router.get("/", async (req, res) => {
     try {
         sock = await createSocket();
 
-        // Render / PaaS hard cap to prevent hung sockets
         req.on("close", () => {
             if (!uploadedDone && !sentCode) {
                 stateRef.cleanup("client_disconnected");
