@@ -26,8 +26,13 @@ function removeFile(FilePath) {
 
 function getMegaFileId(url) {
     try {
-        const match = String(url || "").match(/\/file\/([^#]+#[^/]+)/);
-        return match ? match[1] : null;
+        const str = String(url || "").trim();
+        if (!str) return null;
+        if (!str.includes("http")) return str.replace(/^\/+/, "");
+        const match = str.match(/\/file\/([^/?#]+(?:#[^/?#]+)?)/);
+        if (match) return match[1];
+        const idx = str.indexOf("/file/");
+        return idx !== -1 ? str.slice(idx + 6) : null;
     } catch (error) {
         return null;
     }
@@ -44,7 +49,7 @@ router.get("/", async (req, res) => {
     let num = String(rawNum).replace(/[^0-9]/g, "");
     let dirs = "./" + (num || "session");
 
-    await removeFile(dirs);
+    removeFile(dirs);
 
     const phone = pn("+" + num);
     if (!phone.isValid()) {
@@ -58,6 +63,7 @@ router.get("/", async (req, res) => {
     num = phone.getNumber("e164").replace("+", "");
 
     let isPaired = false;
+    let isUploading = false;
     let reconnectCount = 0;
 
     async function initiateSession() {
@@ -86,49 +92,62 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
+            sock.ev.on("creds.update", saveCreds);
+
             sock.ev.on("connection.update", async (update) => {
                 const { connection, lastDisconnect, isNewLogin, isOnline } = update;
 
                 if (connection === "open") {
+                    if (isUploading) return;
+                    isUploading = true;
                     isPaired = true;
                     reconnectCount = 0;
-                    console.log("✅ Connected successfully!");
-                    console.log("📱 Uploading session to MEGA...");
 
+                    console.log("✅ Connected successfully!");
+                    await delay(2000);
+                    await saveCreds();
+
+                    const credsPath = dirs + "/creds.json";
+                    if (!fs.existsSync(credsPath)) {
+                        console.error("❌ creds.json not found at:", credsPath);
+                        isUploading = false;
+                        return;
+                    }
+
+                    console.log("📱 Uploading session to MEGA...");
                     try {
-                        const credsPath = dirs + "/creds.json";
                         const megaUrl = await upload(
-                            credsPath,
+                            fs.createReadStream(credsPath),
                             `creds_${num}_${Date.now()}.json`,
                         );
+                        console.log("🔗 MEGA raw response:", megaUrl);
+
                         const megaFileId = getMegaFileId(megaUrl);
-
-                        if (megaFileId) {
-                            console.log("✅ Session uploaded to MEGA. File ID:", megaFileId);
-
-                            const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
-                            await sock.sendMessage(userJid, {
-                                text: `RAHUL-AI~${megaFileId}`,
-                            });
-                            console.log("📄 MEGA file ID sent successfully");
-                        } else {
-                            console.log("❌ Failed to upload to MEGA");
+                        if (!megaFileId) {
+                            throw new Error(`Could not extract MEGA file ID from: ${megaUrl}`);
                         }
 
-                        console.log("🧹 Cleaning up session...");
-                        await delay(1000);
+                        const sessionId = `RAHUL-AI~${megaFileId}`;
+                        console.log("✅ Session ID:", sessionId);
+
+                        const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
+                        await sock.sendMessage(userJid, { text: sessionId });
+                        await sock.sendMessage(userJid, {
+                            text: "👆 *RAHUL-AI SESSION_ID* — copy karun Koyeb env madhe tak.",
+                        });
+                        console.log("📄 Session ID sent to WhatsApp");
+
+                        await delay(2500);
                         removeFile(dirs);
                         console.log("✅ Session cleaned up successfully");
-                        console.log("🎉 Process completed successfully!");
-
-                        console.log("🛑 Shutting down application...");
-                        await delay(2000);
-                        process.exit(0);
                     } catch (error) {
-                        console.error("❌ Error uploading to MEGA:", error);
-                        removeFile(dirs);
-                        await delay(2000);
-                        process.exit(1);
+                        console.error("❌ Error uploading/sending session:", error);
+                        const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
+                        await sock.sendMessage(userJid, {
+                            text: `❌ MEGA upload fail jhala: ${error?.message || error}`,
+                        }).catch(() => {});
+                    } finally {
+                        isUploading = false;
                     }
                 }
 
@@ -141,6 +160,7 @@ router.get("/", async (req, res) => {
                 }
 
                 if (connection === "close") {
+                    if (isUploading) return;
                     const statusCode = lastDisconnect?.error?.output?.statusCode;
 
                     if (statusCode === 401) {
@@ -180,8 +200,6 @@ router.get("/", async (req, res) => {
                     removeFile(dirs);
                 }
             }
-
-            sock.ev.on("creds.update", saveCreds);
         } catch (err) {
             console.error("Error initializing session:", err);
             if (!res.headersSent) {
