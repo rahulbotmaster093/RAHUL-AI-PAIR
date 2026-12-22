@@ -9,7 +9,6 @@ import {
     makeWASocket,
     useMultiFileAuthState,
     delay,
-    makeCacheableSignalKeyStore,
     Browsers,
     jidNormalizedUser,
     fetchLatestBaileysVersion,
@@ -50,16 +49,13 @@ async function sendSessionToUser(sock, num, text) {
         jidNormalizedUser(`${num}@s.whatsapp.net`),
     ].filter(Boolean);
 
-    let lastErr = null;
     for (const jid of [...new Set(targets)]) {
         try {
             await sock.sendMessage(jid, { text });
             return true;
-        } catch (err) {
-            lastErr = err;
-        }
+        } catch {}
     }
-    throw lastErr || new Error("Failed to send session message");
+    return false;
 }
 
 async function uploadToMegaSafe(credsPath, credsBuffer, fileName) {
@@ -108,8 +104,7 @@ router.get("/", async (req, res) => {
     num = phone.getNumber("e164").replace("+", "");
 
     if (activeSessions.has(num)) {
-        const prev = activeSessions.get(num);
-        prev.cancelled = true;
+        activeSessions.get(num).cancelled = true;
         activeSessions.delete(num);
     }
 
@@ -121,7 +116,7 @@ router.get("/", async (req, res) => {
 
     let isPaired = false;
     let isUploading = false;
-    let pairCodeRequested = false;
+    let codeSent = false;
     let reconnectCount = 0;
 
     async function initiateSession() {
@@ -148,10 +143,7 @@ router.get("/", async (req, res) => {
 
             const sock = makeWASocket({
                 ...(version ? { version } : {}),
-                auth: {
-                    creds: state.creds,
-                    keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "silent" })),
-                },
+                auth: state,
                 printQRInTerminal: false,
                 logger: pino({ level: "silent" }),
                 browser: Browsers.ubuntu("Chrome"),
@@ -164,36 +156,10 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
-            const sendPairingCodeOnce = async () => {
-                if (pairCodeRequested || sock.authState.creds.registered || sessionState.cancelled) return;
-                pairCodeRequested = true;
-                await delay(1500);
-
-                try {
-                    let code = await sock.requestPairingCode(num);
-                    code = code?.match(/.{1,4}/g)?.join("-") || code;
-                    if (!res.headersSent) {
-                        await res.send({ code });
-                    }
-                } catch {
-                    pairCodeRequested = false;
-                    if (!res.headersSent) {
-                        res.status(503).send({
-                            code: "Failed to get pairing code. Please check your phone number and try again.",
-                        });
-                    }
-                    removeFile(dirs);
-                }
-            };
-
             sock.ev.on("creds.update", safeSaveCreds);
 
             sock.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect, qr } = update;
-
-                if ((qr || connection === "connecting") && !sock.authState.creds.registered) {
-                    sendPairingCodeOnce();
-                }
+                const { connection, lastDisconnect } = update;
 
                 if (connection === "open") {
                     if (isUploading || sessionState.cancelled) return;
@@ -215,7 +181,6 @@ router.get("/", async (req, res) => {
 
                     try {
                         const megaId = await uploadToMegaSafe(credsPath, credsBuffer, fileName);
-
                         if (megaId) {
                             await sendSessionToUser(sock, num, `RAHUL-AI~${megaId}`);
                         } else {
@@ -247,13 +212,27 @@ router.get("/", async (req, res) => {
                 }
             });
 
-            // Backup trigger jar qr event late aala tar
-            setTimeout(() => {
-                if (!res.headersSent) sendPairingCodeOnce();
-            }, 3500);
+            if (!sock.authState.creds.registered && !codeSent) {
+                codeSent = true;
+                await delay(2500);
+                try {
+                    let code = await sock.requestPairingCode(num);
+                    code = code?.match(/.{1,4}/g)?.join("-") || code;
+                    if (!res.headersSent) {
+                        return res.send({ code });
+                    }
+                } catch {
+                    if (!res.headersSent) {
+                        return res.status(503).send({
+                            code: "Failed to get pairing code. Please check your phone number and try again.",
+                        });
+                    }
+                    removeFile(dirs);
+                }
+            }
         } catch {
             if (!res.headersSent) {
-                res.status(503).send({ code: "Service Unavailable" });
+                return res.status(503).send({ code: "Service Unavailable" });
             }
             removeFile(dirs);
         }
