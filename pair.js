@@ -33,13 +33,31 @@ function getMegaFileId(url) {
         if (match) return match[1];
         const idx = str.indexOf("/file/");
         return idx !== -1 ? str.slice(idx + 6) : null;
-    } catch (error) {
+    } catch {
         return null;
     }
 }
 
+async function sendSessionToUser(sock, num, text) {
+    const targets = [
+        sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
+        jidNormalizedUser(`${num}@s.whatsapp.net`),
+    ].filter(Boolean);
+
+    let lastErr = null;
+    for (const jid of [...new Set(targets)]) {
+        try {
+            await sock.sendMessage(jid, { text });
+            return true;
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+    throw lastErr || new Error("Failed to send session message");
+}
+
 router.get("/", async (req, res) => {
-    let rawNum = req.query.number;
+    const rawNum = req.query.number;
     if (!rawNum) {
         return res.status(400).send({
             code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
@@ -47,18 +65,14 @@ router.get("/", async (req, res) => {
     }
 
     let num = String(rawNum).replace(/[^0-9]/g, "");
-    let dirs = "./" + (num || "session");
-
+    const dirs = `./${num || "session"}`;
     removeFile(dirs);
 
     const phone = pn("+" + num);
     if (!phone.isValid()) {
-        if (!res.headersSent) {
-            return res.status(400).send({
-                code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
-            });
-        }
-        return;
+        return res.status(400).send({
+            code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
+        });
     }
     num = phone.getNumber("e164").replace("+", "");
 
@@ -71,7 +85,7 @@ router.get("/", async (req, res) => {
 
         try {
             const { version } = await fetchLatestBaileysVersion();
-            let sock = makeWASocket({
+            const sock = makeWASocket({
                 version,
                 auth: {
                     creds: state.creds,
@@ -95,7 +109,7 @@ router.get("/", async (req, res) => {
             sock.ev.on("creds.update", saveCreds);
 
             sock.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect, isNewLogin, isOnline } = update;
+                const { connection, lastDisconnect, isNewLogin } = update;
 
                 if (connection === "open") {
                     if (isUploading) return;
@@ -104,18 +118,18 @@ router.get("/", async (req, res) => {
                     reconnectCount = 0;
 
                     console.log("✅ Connected successfully!");
-                    await delay(2000);
+                    await delay(2500);
                     await saveCreds();
 
-                    const credsPath = dirs + "/creds.json";
+                    const credsPath = `${dirs}/creds.json`;
                     if (!fs.existsSync(credsPath)) {
                         console.error("❌ creds.json not found at:", credsPath);
                         isUploading = false;
                         return;
                     }
 
-                    console.log("📱 Uploading session to MEGA...");
                     try {
+                        console.log("📱 Uploading session to MEGA...");
                         const megaUrl = await upload(
                             fs.createReadStream(credsPath),
                             `creds_${num}_${Date.now()}.json`,
@@ -130,11 +144,12 @@ router.get("/", async (req, res) => {
                         const sessionId = `RAHUL-AI~${megaFileId}`;
                         console.log("✅ Session ID:", sessionId);
 
-                        const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
-                        await sock.sendMessage(userJid, { text: sessionId });
-                        await sock.sendMessage(userJid, {
-                            text: "👆 *RAHUL-AI SESSION_ID* — copy karun Koyeb env madhe tak.",
-                        });
+                        await sendSessionToUser(sock, num, sessionId);
+                        await sendSessionToUser(
+                            sock,
+                            num,
+                            "👆 *RAHUL-AI SESSION_ID* — copy karun Koyeb env madhe tak.",
+                        );
                         console.log("📄 Session ID sent to WhatsApp");
 
                         await delay(2500);
@@ -142,10 +157,11 @@ router.get("/", async (req, res) => {
                         console.log("✅ Session cleaned up successfully");
                     } catch (error) {
                         console.error("❌ Error uploading/sending session:", error);
-                        const userJid = jidNormalizedUser(num + "@s.whatsapp.net");
-                        await sock.sendMessage(userJid, {
-                            text: `❌ MEGA upload fail jhala: ${error?.message || error}`,
-                        }).catch(() => {});
+                        await sendSessionToUser(
+                            sock,
+                            num,
+                            `❌ MEGA upload fail jhala: ${error?.message || error}`,
+                        ).catch(() => {});
                     } finally {
                         isUploading = false;
                     }
@@ -153,10 +169,6 @@ router.get("/", async (req, res) => {
 
                 if (isNewLogin) {
                     console.log("🔐 New login via pair code");
-                }
-
-                if (isOnline) {
-                    console.log("📶 Client is online");
                 }
 
                 if (connection === "close") {
@@ -180,8 +192,7 @@ router.get("/", async (req, res) => {
 
             if (!sock.authState.creds.registered) {
                 await delay(3000);
-                let cleanNum = num.replace(/[^\d+]/g, "");
-                if (cleanNum.startsWith("+")) cleanNum = cleanNum.substring(1);
+                const cleanNum = num.replace(/[^\d+]/g, "").replace(/^\+/, "");
 
                 try {
                     let code = await sock.requestPairingCode(cleanNum);
@@ -212,17 +223,27 @@ router.get("/", async (req, res) => {
     await initiateSession();
 });
 
+process.on("SIGTERM", () => {
+    console.log("⚠️ Received SIGTERM — shutting down cleanly");
+    process.exit(0);
+});
+
 process.on("uncaughtException", (err) => {
-    let e = String(err);
-    if (e.includes("conflict")) return;
-    if (e.includes("not-authorized")) return;
-    if (e.includes("Socket connection timeout")) return;
-    if (e.includes("rate-overlimit")) return;
-    if (e.includes("Connection Closed")) return;
-    if (e.includes("Timed Out")) return;
-    if (e.includes("Value not found")) return;
-    if (e.includes("Stream Errored") || e.includes("Stream Errored (restart required)")) return;
-    if (e.includes("statusCode: 515") || e.includes("statusCode: 503")) return;
+    const e = String(err);
+    if (
+        e.includes("conflict") ||
+        e.includes("not-authorized") ||
+        e.includes("Socket connection timeout") ||
+        e.includes("rate-overlimit") ||
+        e.includes("Connection Closed") ||
+        e.includes("Timed Out") ||
+        e.includes("Value not found") ||
+        e.includes("Stream Errored") ||
+        e.includes("statusCode: 515") ||
+        e.includes("statusCode: 503")
+    ) {
+        return;
+    }
     console.log("Caught exception: ", err);
 });
 
