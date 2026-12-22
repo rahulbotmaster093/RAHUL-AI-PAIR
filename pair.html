@@ -10,19 +10,21 @@
     />
     <style>
       :root {
-        --bg-base: #090d10;
-        --surface-1: #10171c;
-        --surface-2: #162027;
-        --surface-3: #1d2a33;
-        --border-subtle: #25343f;
-        --border-focus: #14b8a6;
-        --text-main: #eef6f5;
-        --text-muted: #8ea4ab;
-        --accent-mint: #14b8a6;
-        --accent-amber: #f59e0b;
-        --accent-coral: #fb7185;
-        --success-color: #34d399;
-        --grad-action: linear-gradient(135deg, #0d9488 0%, #0284c7 100%);
+        --bg-void: #07050d;
+        --panel-bg: rgba(16, 12, 28, 0.82);
+        --panel-elev: rgba(29, 21, 49, 0.85);
+        --panel-hover: rgba(44, 31, 74, 0.92);
+        --line-soft: rgba(255, 255, 255, 0.11);
+        --line-hot: rgba(251, 113, 133, 0.65);
+        --ink-main: #faf7ff;
+        --ink-dim: #b6accf;
+        --solar-rose: #fb7185;
+        --solar-amber: #f59e0b;
+        --aurora-violet: #a855f7;
+        --aurora-cyan: #22d3ee;
+        --ok-mint: #34d399;
+        --err-red: #ff5c77;
+        --grad-hero: linear-gradient(125deg, #f43f5e 0%, #a855f7 52%, #06b6d4 100%);
       }
 
       * {
@@ -33,112 +35,192 @@
 
       body {
         font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
-        background:
-          radial-gradient(circle at 12% 10%, rgba(20, 184, 166, 0.08), transparent 42%),
-          radial-gradient(circle at 88% 90%, rgba(2, 132, 199, 0.08), transparent 45%),
-          var(--bg-base);
-        color: var(--text-main);
+        background: var(--bg-void);
+        color: var(--ink-main);
         min-height: 100vh;
         display: flex;
         justify-content: center;
         align-items: center;
         padding: 16px;
+        position: relative;
+        overflow-x: hidden;
       }
 
-      @keyframes cardEnter {
-        from {
-          opacity: 0;
-          transform: translateY(16px) scale(0.985);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0) scale(1);
-        }
+      /* Full-screen animated ambient lighting */
+      .bg-stage {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 50% 0%, rgba(168, 85, 247, 0.18), transparent 55%),
+          var(--bg-void);
       }
 
-      @keyframes floatIcon {
-        0%, 100% {
-          transform: translateY(0px);
-        }
-        50% {
-          transform: translateY(-4px);
-        }
+      .orb {
+        position: absolute;
+        border-radius: 50%;
+        filter: blur(85px);
+        opacity: 0.55;
+        mix-blend-mode: screen;
       }
 
-      @keyframes shimmerSweep {
-        0% {
-          transform: translateX(-120%) skewX(-18deg);
-        }
-        100% {
-          transform: translateX(240%) skewX(-18deg);
-        }
+      .orb-1 {
+        width: 420px;
+        height: 420px;
+        top: -110px;
+        left: -90px;
+        background: radial-gradient(circle, #f43f5e, transparent 70%);
+        animation: driftA 14s ease-in-out infinite alternate;
+      }
+
+      .orb-2 {
+        width: 460px;
+        height: 460px;
+        bottom: -140px;
+        right: -100px;
+        background: radial-gradient(circle, #06b6d4, transparent 70%);
+        animation: driftB 17s ease-in-out infinite alternate;
+      }
+
+      .orb-3 {
+        width: 340px;
+        height: 340px;
+        top: 42%;
+        left: 52%;
+        transform: translate(-50%, -50%);
+        background: radial-gradient(circle, #a855f7, transparent 70%);
+        animation: pulseGlow 9s ease-in-out infinite;
+      }
+
+      .grid-overlay {
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        background-size: 38px 38px;
+        mask-image: radial-gradient(circle at center, black 30%, transparent 85%);
+      }
+
+      @keyframes driftA {
+        0% { transform: translate(0, 0) scale(1); }
+        100% { transform: translate(85px, 65px) scale(1.18); }
+      }
+
+      @keyframes driftB {
+        0% { transform: translate(0, 0) scale(1); }
+        100% { transform: translate(-90px, -55px) scale(1.22); }
+      }
+
+      @keyframes pulseGlow {
+        0%, 100% { opacity: 0.25; transform: translate(-50%, -50%) scale(0.92); }
+        50% { opacity: 0.62; transform: translate(-50%, -50%) scale(1.15); }
+      }
+
+      @keyframes spinAngle {
+        to { --beam-angle: 360deg; }
+      }
+
+      @property --beam-angle {
+        syntax: "<angle>";
+        initial-value: 0deg;
+        inherits: false;
+      }
+
+      @keyframes cardPop {
+        from { opacity: 0; transform: translateY(18px) scale(0.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+
+      @keyframes sheen {
+        0% { transform: translateX(-140%) skewX(-20deg); }
+        100% { transform: translateX(260%) skewX(-20deg); }
       }
 
       @keyframes spin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-
-      @keyframes pulseDot {
-        0%, 100% {
-          opacity: 0.45;
-          transform: scale(0.9);
-        }
-        50% {
-          opacity: 1;
-          transform: scale(1.15);
-        }
+        to { transform: rotate(360deg); }
       }
 
       .container {
+        position: relative;
+        z-index: 1;
         width: 100%;
-        max-width: 450px;
-        background: var(--surface-1);
-        border-radius: 22px;
+        max-width: 455px;
+        background: var(--panel-bg);
+        backdrop-filter: blur(22px);
+        border-radius: 24px;
         padding: 30px;
-        border: 1px solid var(--border-subtle);
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-        animation: cardEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+        border: 1px solid var(--line-soft);
+        box-shadow:
+          0 28px 80px rgba(0, 0, 0, 0.7),
+          0 0 45px rgba(168, 85, 247, 0.16);
+        animation: cardPop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+
+      .container::before {
+        content: "";
+        position: absolute;
+        inset: -1px;
+        border-radius: 25px;
+        padding: 1.5px;
+        background: conic-gradient(
+          from var(--beam-angle),
+          rgba(244, 63, 94, 0.75),
+          rgba(168, 85, 247, 0.25),
+          rgba(34, 211, 238, 0.8),
+          rgba(245, 158, 11, 0.4),
+          rgba(244, 63, 94, 0.75)
+        );
+        -webkit-mask:
+          linear-gradient(#fff 0 0) content-box,
+          linear-gradient(#fff 0 0);
+        -webkit-mask-composite: xor;
+        mask-composite: exclude;
+        animation: spinAngle 7s linear infinite;
+        pointer-events: none;
       }
 
       .header {
         text-align: center;
-        margin-bottom: 26px;
+        margin-bottom: 24px;
       }
 
       .logo {
-        width: 76px;
-        height: 76px;
-        margin: 0 auto 18px;
-        background: var(--grad-action);
-        border-radius: 20px;
+        width: 78px;
+        height: 78px;
+        margin: 0 auto 16px;
+        border-radius: 22px;
+        background: var(--grad-hero);
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 30px;
-        color: #f8fafc;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        animation: floatIcon 4.2s ease-in-out infinite;
-        transition: transform 0.25s ease;
+        font-size: 31px;
+        color: #fff;
+        box-shadow: 0 0 32px rgba(244, 63, 94, 0.42), 0 0 55px rgba(34, 211, 238, 0.22);
+        transition: transform 0.28s ease;
       }
 
       .logo:hover {
-        transform: scale(1.06) rotate(-2deg);
+        transform: scale(1.08) rotate(4deg);
       }
 
       .title {
-        font-size: 27px;
-        font-weight: 800;
-        margin-bottom: 6px;
-        color: var(--text-main);
-        letter-spacing: -0.4px;
+        font-size: 28px;
+        font-weight: 850;
+        letter-spacing: -0.5px;
+        background: linear-gradient(90deg, #fff 0%, #fda4af 45%, #67e8f9 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        margin-bottom: 5px;
       }
 
       .subtitle {
-        font-size: 14px;
-        color: var(--text-muted);
-        margin-bottom: 20px;
+        font-size: 13.5px;
+        color: var(--ink-dim);
+        margin-bottom: 18px;
       }
 
       .social-icons {
@@ -150,78 +232,58 @@
       .social-icons a {
         width: 44px;
         height: 44px;
-        border-radius: 13px;
+        border-radius: 14px;
         display: flex;
         align-items: center;
         justify-content: center;
-        color: var(--text-main);
+        color: var(--ink-main);
         font-size: 17px;
         text-decoration: none;
-        background: var(--surface-2);
-        border: 1px solid var(--border-subtle);
-        transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
-      }
-
-      .social-icons a.youtube:hover {
-        border-color: #ef4444;
-        color: #f87171;
-      }
-      .social-icons a.telegram:hover {
-        border-color: #38bdf8;
-        color: #38bdf8;
-      }
-      .social-icons a.whatsapp:hover {
-        border-color: #34d399;
-        color: #34d399;
-      }
-      .social-icons a.github:hover {
-        border-color: #cbd5e1;
-        color: #ffffff;
+        background: var(--panel-elev);
+        border: 1px solid var(--line-soft);
+        transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
       }
 
       .social-icons a:hover {
         transform: translateY(-3px);
-        background: var(--surface-3);
+        border-color: var(--line-hot);
+        box-shadow: 0 0 20px rgba(244, 63, 94, 0.28);
       }
 
       .toggle-container {
         display: flex;
         gap: 6px;
-        margin-bottom: 22px;
-        background: var(--surface-2);
-        border-radius: 15px;
         padding: 5px;
-        border: 1px solid var(--border-subtle);
+        border-radius: 16px;
+        background: var(--panel-elev);
+        border: 1px solid var(--line-soft);
+        margin-bottom: 20px;
       }
 
       .toggle-option {
         flex: 1;
-        padding: 12px 16px;
+        padding: 12px 14px;
+        border-radius: 12px;
         text-align: center;
-        cursor: pointer;
-        border-radius: 11px;
         font-size: 14px;
-        font-weight: 600;
-        color: var(--text-muted);
-        transition: background 0.25s ease, color 0.25s ease, transform 0.15s ease;
+        font-weight: 650;
+        color: var(--ink-dim);
+        cursor: pointer;
+        transition: all 0.25s ease;
       }
 
       .toggle-option i {
-        margin-right: 7px;
+        margin-right: 6px;
       }
 
       .toggle-option.active {
-        background: var(--grad-action);
-        color: #ffffff;
-      }
-
-      .toggle-option:not(.active):hover {
-        color: var(--text-main);
-        background: var(--surface-3);
+        background: var(--grad-hero);
+        color: #fff;
+        box-shadow: 0 0 22px rgba(168, 85, 247, 0.42);
       }
 
       .input-group {
-        margin-bottom: 20px;
+        margin-bottom: 18px;
       }
 
       .input-group.hidden {
@@ -230,47 +292,44 @@
 
       .input-label {
         display: block;
-        margin-bottom: 9px;
+        font-size: 13px;
         font-weight: 600;
-        font-size: 13.5px;
-        color: var(--text-muted);
+        color: var(--ink-dim);
+        margin-bottom: 8px;
       }
 
       .input-field {
         width: 100%;
         padding: 15px 18px;
-        border: 1.5px solid var(--border-subtle);
-        border-radius: 14px;
-        background: var(--surface-2);
-        color: var(--text-main);
-        font-size: 15px;
-        font-weight: 500;
-        transition: border-color 0.2s ease, background 0.2s ease;
-      }
-
-      .input-field::placeholder {
-        color: #60757d;
+        border-radius: 15px;
+        border: 1.5px solid var(--line-soft);
+        background: var(--panel-elev);
+        color: var(--ink-main);
+        font-size: 15.5px;
+        font-weight: 600;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease;
       }
 
       .input-field:focus {
         outline: none;
-        border-color: var(--border-focus);
-        background: var(--surface-3);
+        border-color: var(--aurora-cyan);
+        box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.16);
       }
 
       .generate-btn {
         width: 100%;
         padding: 17px;
-        background: var(--grad-action);
         border: none;
-        border-radius: 14px;
-        color: #ffffff;
+        border-radius: 15px;
+        background: var(--grad-hero);
+        color: #fff;
         font-size: 15.5px;
-        font-weight: 700;
+        font-weight: 750;
         cursor: pointer;
-        margin-bottom: 18px;
         position: relative;
         overflow: hidden;
+        margin-bottom: 16px;
+        box-shadow: 0 10px 30px rgba(244, 63, 94, 0.32);
         transition: transform 0.2s ease, opacity 0.2s ease;
       }
 
@@ -279,10 +338,10 @@
         position: absolute;
         top: 0;
         left: 0;
-        width: 45%;
+        width: 40%;
         height: 100%;
-        background: rgba(255, 255, 255, 0.2);
-        animation: shimmerSweep 3.2s ease-in-out infinite;
+        background: rgba(255, 255, 255, 0.28);
+        animation: sheen 2.8s ease-in-out infinite;
         pointer-events: none;
       }
 
@@ -302,160 +361,133 @@
       .loading {
         display: none;
         text-align: center;
-        margin: 14px 0 18px;
-        color: var(--accent-mint);
         font-size: 13.5px;
+        color: var(--aurora-cyan);
+        margin-bottom: 14px;
       }
 
       .loading i {
-        font-size: 22px;
+        margin-right: 7px;
         animation: spin 0.9s linear infinite;
-        margin-right: 8px;
-      }
-
-      .status-dot {
-        display: inline-block;
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: var(--accent-amber);
-        margin-right: 6px;
-        animation: pulseDot 1.2s ease-in-out infinite;
       }
 
       .code-display {
-        background: var(--surface-2);
-        padding: 19px;
-        border-radius: 14px;
-        text-align: center;
-        font-size: 17px;
-        font-weight: 700;
-        margin-bottom: 16px;
-        min-height: 62px;
+        min-height: 64px;
+        padding: 18px;
+        border-radius: 15px;
+        background: var(--panel-elev);
+        border: 1.5px solid var(--line-soft);
         display: flex;
         align-items: center;
         justify-content: center;
-        border: 1.5px solid var(--border-subtle);
+        text-align: center;
         font-family: "Courier New", monospace;
-        letter-spacing: 1.5px;
-        color: var(--text-muted);
-        transition: border-color 0.25s ease;
+        font-size: 17px;
+        font-weight: 700;
+        color: var(--ink-dim);
+        margin-bottom: 14px;
       }
 
       .code-display.has-code {
-        border-color: rgba(52, 211, 153, 0.45);
-        color: var(--success-color);
+        color: var(--ok-mint);
+        border-color: rgba(52, 211, 153, 0.55);
+        box-shadow: 0 0 26px rgba(52, 211, 153, 0.16);
       }
 
       .qr-display {
-        background: var(--surface-2);
-        padding: 26px;
-        border-radius: 14px;
-        text-align: center;
-        margin-bottom: 16px;
-        border: 1.5px solid var(--border-subtle);
         display: none;
-        animation: cardEnter 0.3s ease both;
+        padding: 24px;
+        border-radius: 15px;
+        background: var(--panel-elev);
+        border: 1.5px solid var(--line-soft);
+        text-align: center;
+        margin-bottom: 14px;
+        animation: cardPop 0.3s ease both;
       }
 
       .qr-image {
-        max-width: 250px;
-        max-height: 250px;
-        margin: 0 auto 16px;
-        border-radius: 14px;
-        background: #ffffff;
+        max-width: 245px;
+        max-height: 245px;
+        margin: 0 auto 14px;
         padding: 12px;
+        border-radius: 14px;
+        background: #fff;
         display: block;
       }
 
       .qr-instructions {
         font-size: 13.5px;
-        color: var(--text-muted);
+        color: var(--ink-dim);
         line-height: 1.6;
       }
 
       .success-message {
-        color: var(--success-color);
+        color: var(--ok-mint);
         display: flex;
         align-items: center;
-        justify-content: center;
         gap: 10px;
-        font-size: 17px;
       }
 
       .error-message {
-        color: var(--accent-coral);
+        color: var(--err-red);
+        font-family: "Inter", sans-serif;
+        font-size: 14px;
         display: flex;
         align-items: center;
-        justify-content: center;
-        gap: 10px;
-        font-size: 14.5px;
-        letter-spacing: 0.2px;
-        font-family: "Inter", sans-serif;
+        gap: 9px;
       }
 
       .copy-btn {
         width: 100%;
         padding: 15px;
-        background: var(--surface-2);
-        border: 1.5px solid var(--border-subtle);
-        border-radius: 14px;
+        border-radius: 15px;
+        border: 1.5px solid var(--line-soft);
+        background: var(--panel-elev);
+        color: var(--ink-main);
         font-size: 14.5px;
-        font-weight: 600;
+        font-weight: 650;
         cursor: pointer;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 9px;
-        color: var(--text-main);
-        transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+        transition: all 0.2s ease;
       }
 
       .copy-btn:hover {
-        background: var(--surface-3);
-        border-color: var(--accent-mint);
-        transform: translateY(-1px);
+        background: var(--panel-hover);
+        border-color: var(--aurora-violet);
+        box-shadow: 0 0 20px rgba(168, 85, 247, 0.24);
       }
 
       .footer {
         text-align: center;
-        margin-top: 22px;
+        margin-top: 20px;
+        padding-top: 15px;
+        border-top: 1px solid var(--line-soft);
         font-size: 12px;
-        color: var(--text-muted);
-        padding-top: 16px;
-        border-top: 1px solid var(--border-subtle);
-      }
-
-      @media (max-width: 480px) {
-        .container {
-          padding: 22px;
-          border-radius: 18px;
-        }
-        .title {
-          font-size: 24px;
-        }
+        color: var(--ink-dim);
       }
     </style>
   </head>
   <body>
+    <div class="bg-stage" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+      <div class="grid-overlay"></div>
+    </div>
+
     <div class="container">
       <div class="header">
         <div class="logo"><i class="fas fa-robot"></i></div>
         <h1 class="title">RAHUL AI PAIR</h1>
         <p class="subtitle">Link your WhatsApp device</p>
         <div class="social-icons">
-          <a href="https://youtube.com/@rahulhiran4733" target="_blank" rel="noopener noreferrer" class="youtube">
-            <i class="fab fa-youtube"></i>
-          </a>
-          <a href="https://t.me/rahulmasters9" target="_blank" rel="noopener noreferrer" class="telegram">
-            <i class="fab fa-telegram"></i>
-          </a>
-          <a href="https://wa.me/919356730236" target="_blank" rel="noopener noreferrer" class="whatsapp">
-            <i class="fab fa-whatsapp"></i>
-          </a>
-          <a href="https://github.com/rahulbotmaster093/RAHUL-AI" target="_blank" rel="noopener noreferrer" class="github">
-            <i class="fab fa-github"></i>
-          </a>
+          <a href="https://youtube.com/@rahulhiran4733" target="_blank" rel="noopener noreferrer"><i class="fab fa-youtube"></i></a>
+          <a href="https://t.me/rahulmasters9" target="_blank" rel="noopener noreferrer"><i class="fab fa-telegram"></i></a>
+          <a href="https://wa.me/919356730236" target="_blank" rel="noopener noreferrer"><i class="fab fa-whatsapp"></i></a>
+          <a href="https://github.com/rahulbotmaster093/RAHUL-AI" target="_blank" rel="noopener noreferrer"><i class="fab fa-github"></i></a>
         </div>
       </div>
 
@@ -477,7 +509,6 @@
           value="919356730236"
           placeholder="+919356730236"
           pattern="[+]?[0-9]{10,}"
-          title="Please enter country code starting with + followed by number"
         />
       </div>
 
@@ -486,8 +517,7 @@
       </button>
 
       <div class="loading" id="loading">
-        <span class="status-dot"></span>
-        <i class="fas fa-spinner"></i> Connecting to WhatsApp...
+        <i class="fas fa-spinner"></i> <span id="loadingText">Connecting to WhatsApp...</span>
       </div>
 
       <div class="code-display" id="codeDisplay" data-code="">
@@ -515,16 +545,14 @@
       let currentMode = "pair";
       let isRequestRunning = false;
 
-      const api = axios.create({ timeout: 45000 });
+      const api = axios.create({ timeout: 90000 });
 
       document.querySelectorAll(".toggle-option").forEach((option) => {
         option.addEventListener("click", function () {
           const mode = this.dataset.mode;
           if (mode === currentMode) return;
 
-          document
-            .querySelectorAll(".toggle-option")
-            .forEach((opt) => opt.classList.remove("active"));
+          document.querySelectorAll(".toggle-option").forEach((o) => o.classList.remove("active"));
           this.classList.add("active");
           currentMode = mode;
 
@@ -554,36 +582,48 @@
         const codeDisplay = document.getElementById("codeDisplay");
         const qrDisplay = document.getElementById("qrDisplay");
         const loadingSpinner = document.getElementById("loading");
+        const loadingText = document.getElementById("loadingText");
 
+        loadingText.textContent = "Generating QR code...";
         loadingSpinner.style.display = "block";
         codeDisplay.style.display = "none";
         qrDisplay.style.display = "none";
 
         try {
-          const response = await api.get("/qr");
-          const qrData = response?.data?.qr;
-
-          if (qrData) {
-            document.getElementById("qrImage").src = qrData;
-            const instructions = Array.isArray(response.data.instructions)
-              ? response.data.instructions.join("<br>")
-              : response.data.instructions || "Scan this QR code with your WhatsApp app";
+          const res = await api.get("/qr");
+          const qr = res?.data?.qr;
+          if (qr) {
+            document.getElementById("qrImage").src = qr;
+            const instructions = Array.isArray(res.data.instructions)
+              ? res.data.instructions.join("<br>")
+              : res.data.instructions || "Scan this QR code with your WhatsApp app";
             document.getElementById("qrInstructions").innerHTML = instructions;
             qrDisplay.style.display = "block";
           } else {
-            codeDisplay.innerHTML =
-              '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Failed to generate QR code</div>';
+            codeDisplay.innerHTML = '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Failed to generate QR code</div>';
             codeDisplay.style.display = "flex";
           }
         } catch (error) {
-          const msg =
-            error?.response?.data?.code ||
-            error?.response?.data?.error ||
-            "Error generating QR code. Please try again.";
+          const msg = error?.response?.data?.code || error?.response?.data?.error || "Error generating QR code. Please try again.";
           codeDisplay.innerHTML = `<div class="error-message"><i class="fas fa-exclamation-circle"></i> ${msg}</div>`;
           codeDisplay.style.display = "flex";
         } finally {
           loadingSpinner.style.display = "none";
+        }
+      }
+
+      async function fetchPairWithRetry(cleanNum) {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            return await api.get(`/pair?number=${encodeURIComponent(cleanNum)}`);
+          } catch (err) {
+            const status = err?.response?.status;
+            if (attempt === 2 || (status && status < 500 && status !== 429)) {
+              throw err;
+            }
+            document.getElementById("loadingText").textContent = "Retrying WhatsApp handshake...";
+            await new Promise((r) => setTimeout(r, 1500));
+          }
         }
       }
 
@@ -592,23 +632,23 @@
         if (isRequestRunning) return;
 
         const submitBtn = document.getElementById("submit");
-        const mobileNumberInput = document.getElementById("mobileNumber");
         const codeDisplay = document.getElementById("codeDisplay");
         const qrDisplay = document.getElementById("qrDisplay");
         const loadingSpinner = document.getElementById("loading");
+        const loadingText = document.getElementById("loadingText");
 
-        const cleanNum = mobileNumberInput.value.replace(/[^0-9]/g, "");
+        const cleanNum = document.getElementById("mobileNumber").value.replace(/[^0-9]/g, "");
         if (cleanNum.length < 10) {
           codeDisplay.dataset.code = "";
           codeDisplay.classList.remove("has-code");
-          codeDisplay.innerHTML =
-            '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Please enter a valid WhatsApp number with country code</div>';
+          codeDisplay.innerHTML = '<div class="error-message"><i class="fas fa-exclamation-circle"></i> Please enter a valid WhatsApp number with country code</div>';
           codeDisplay.style.display = "flex";
           return;
         }
 
         isRequestRunning = true;
         submitBtn.disabled = true;
+        loadingText.textContent = "Connecting to WhatsApp...";
         loadingSpinner.style.display = "block";
         codeDisplay.dataset.code = "";
         codeDisplay.classList.remove("has-code");
@@ -616,7 +656,7 @@
         qrDisplay.style.display = "none";
 
         try {
-          const response = await api.get(`/pair?number=${encodeURIComponent(cleanNum)}`);
+          const response = await fetchPairWithRetry(cleanNum);
           const payload = response?.data || {};
           const code = payload.code || payload.pairingCode || "";
 
@@ -629,16 +669,12 @@
           }
           codeDisplay.style.display = "flex";
         } catch (error) {
-          const serverMsg =
-            error?.response?.data?.code ||
-            error?.response?.data?.error ||
-            error?.response?.data?.message;
+          const serverMsg = error?.response?.data?.code || error?.response?.data?.error || error?.response?.data?.message;
           const msg =
             serverMsg ||
             (error?.code === "ECONNABORTED"
-              ? "Server woke up slowly. Please tap Generate Pair Code once more."
+              ? "Server took too long to respond. Try QR Code or check Render logs."
               : "Error generating code. Please try again.");
-
           codeDisplay.innerHTML = `<div class="error-message"><i class="fas fa-exclamation-circle"></i> ${msg}</div>`;
           codeDisplay.style.display = "flex";
         } finally {
@@ -649,23 +685,14 @@
       });
 
       function copyCode() {
-        const codeDisplay = document.getElementById("codeDisplay");
-        const code = (codeDisplay.dataset.code || "").trim();
+        const code = (document.getElementById("codeDisplay").dataset.code || "").trim();
         if (!code) return;
-
-        navigator.clipboard
-          .writeText(code)
-          .then(() => {
-            const copyBtn = document.getElementById("copy");
-            const originalText = copyBtn.innerHTML;
-            copyBtn.innerHTML = '<i class="fas fa-check"></i> Copied!';
-            setTimeout(() => {
-              copyBtn.innerHTML = originalText;
-            }, 2000);
-          })
-          .catch((err) => {
-            console.error("Failed to copy text: ", err);
-          });
+        navigator.clipboard.writeText(code).then(() => {
+          const copyBtn = document.getElementById("copy");
+          const prev = copyBtn.innerHTML;
+          copyBtn.innerHTML = '<i class="fas fa-check"></i> Copied!';
+          setTimeout(() => (copyBtn.innerHTML = prev), 2000);
+        });
       }
     </script>
   </body>
