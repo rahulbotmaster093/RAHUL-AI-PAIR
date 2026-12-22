@@ -112,7 +112,7 @@ function buildShortSessionId(num, megaId, credsBuffer) {
     return `RAHUL-AI-S~${token}`;
 }
 
-// Separate messages so the Session ID itself is clean and easy to copy
+// 1) RAHUL AI startup message  2) Session ID label  3) Pure Session ID message
 async function sendSessionMessage(sock, num, sessionId) {
     const targets = [
         sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
@@ -121,10 +121,10 @@ async function sendSessionMessage(sock, num, sessionId) {
 
     for (const jid of [...new Set(targets)]) {
         try {
-            await sock.sendMessage(jid, {
-                text: "✅ *RAHUL-AI Session Connected*\nCopy the Session ID from the next message:",
-            });
-            await delay(400);
+            await sock.sendMessage(jid, { text: "⚡ *RAHUL AI*" });
+            await delay(350);
+            await sock.sendMessage(jid, { text: "🔑 *Session ID:*" });
+            await delay(350);
             await sock.sendMessage(jid, { text: sessionId });
             return true;
         } catch {}
@@ -140,7 +140,6 @@ function getDisconnectCode(lastDisconnect) {
     );
 }
 
-// Poll from web UI after user links phone number to show Copy Session ID button
 router.get("/status/:number", (req, res) => {
     pruneExpiredSessions();
     const num = String(req.params?.number || "").replace(/\D/g, "");
