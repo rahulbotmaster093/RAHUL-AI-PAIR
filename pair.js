@@ -112,7 +112,7 @@ function buildShortSessionId(num, megaId, credsBuffer) {
     return `RAHUL-AI-S~${token}`;
 }
 
-// 1) RAHUL AI startup message  2) Session ID label  3) Pure Session ID message
+// 1) RAHUL AI SESSION ID header message  2) Separate Session ID message (RAHUL-AI~...)
 async function sendSessionMessage(sock, num, sessionId) {
     const targets = [
         sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
@@ -121,9 +121,7 @@ async function sendSessionMessage(sock, num, sessionId) {
 
     for (const jid of [...new Set(targets)]) {
         try {
-            await sock.sendMessage(jid, { text: "⚡ *RAHUL AI*" });
-            await delay(350);
-            await sock.sendMessage(jid, { text: "🔑 *Session ID:*" });
+            await sock.sendMessage(jid, { text: "RAHUL AI SESSION ID" });
             await delay(350);
             await sock.sendMessage(jid, { text: sessionId });
             return true;
