@@ -16,7 +16,7 @@ import {
 import { upload } from "./mega.js";
 
 const router = express.Router();
-const log = pino({ level: "silent" });
+const log = pino({ level: "error" });
 
 function cleanDir(dir) {
     try {
@@ -34,8 +34,7 @@ function getMegaId(data) {
 }
 
 router.get("/", async (req, res) => {
-    const raw = req.query?.number;
-    const digits = String(raw || "").replace(/\D/g, "");
+    const digits = String(req.query?.number || "").replace(/\D/g, "");
     const phone = pn("+" + digits);
 
     if (!digits || !phone.isValid()) {
@@ -45,15 +44,16 @@ router.get("/", async (req, res) => {
     }
 
     const num = phone.getNumber("e164").replace("+", "");
-    const authDir = path.join(os.tmpdir(), `rahul-${num}-${Date.now()}`);
+    const authDir = path.join(os.tmpdir(), `rahul-ai-${num}-${Date.now()}`);
     fs.mkdirSync(authDir, { recursive: true });
 
-    let done = false;
-    let codeRequested = false;
+    let responded = false;
+    let pairingDone = false;
+    let closed = false;
 
-    const finish = (sock) => {
-        if (done) return;
-        done = true;
+    const cleanup = (sock) => {
+        if (closed) return;
+        closed = true;
         setTimeout(() => {
             try {
                 sock?.end?.();
@@ -64,6 +64,7 @@ router.get("/", async (req, res) => {
 
     try {
         const { state, saveCreds } = await useMultiFileAuthState(authDir);
+
         let version;
         try {
             ({ version } = await fetchLatestBaileysVersion());
@@ -77,7 +78,7 @@ router.get("/", async (req, res) => {
             },
             logger: log,
             printQRInTerminal: false,
-            browser: Browsers.ubuntu("Chrome"),
+            browser: Browsers.macOS("Safari"),
             markOnlineOnConnect: false,
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 60000,
@@ -85,38 +86,46 @@ router.get("/", async (req, res) => {
         });
 
         sock.ev.on("creds.update", async () => {
-            if (done) return;
+            if (closed) return;
             fs.mkdirSync(authDir, { recursive: true });
             try {
                 await saveCreds();
             } catch {}
         });
 
-        const askPairCode = async () => {
-            if (codeRequested || res.headersSent || sock.authState.creds.registered) return;
-            codeRequested = true;
-            await delay(2000);
+        const requestCodeOnce = async () => {
+            if (pairingDone || responded || sock.authState.creds.registered) return;
+            pairingDone = true;
+
+            for (let i = 0; i < 15; i++) {
+                if (sock.ws?.readyState === 1) break;
+                await delay(300);
+            }
 
             try {
+                await delay(1500);
                 let code = await sock.requestPairingCode(num);
                 code = code?.match(/.{1,4}/g)?.join("-") || code;
                 if (!res.headersSent) {
+                    responded = true;
                     return res.send({ code });
                 }
             } catch (err) {
+                pairingDone = false;
                 if (!res.headersSent) {
+                    responded = true;
                     res.status(503).send({
                         code: "Failed to get pairing code. Please check your phone number and try again.",
-                        detail: err?.message || "Pairing rejected",
+                        detail: err?.output?.statusCode || err?.message || "Pairing failed",
                     });
                 }
-                finish(sock);
+                cleanup(sock);
             }
         };
 
         sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
-            if ((qr || connection === "connecting") && !codeRequested) {
-                askPairCode();
+            if ((qr || connection === "connecting") && !pairingDone && !responded) {
+                requestCodeOnce();
             }
 
             if (connection === "open") {
@@ -138,26 +147,27 @@ router.get("/", async (req, res) => {
                         console.error("MEGA upload error:", err?.message || err);
                     }
                 }
-                finish(sock);
+                cleanup(sock);
             }
 
             if (connection === "close") {
                 const status = lastDisconnect?.error?.output?.statusCode;
-                if (!res.headersSent && status !== 401) {
+                if (!responded && status !== 401) {
+                    responded = true;
                     res.status(503).send({
                         code: "Failed to get pairing code. Please check your phone number and try again.",
                         detail: `Closed (${status || "unknown"})`,
                     });
                 }
-                finish(sock);
+                cleanup(sock);
             }
         });
 
         setTimeout(() => {
-            if (!codeRequested && !res.headersSent) {
-                askPairCode();
+            if (!pairingDone && !responded && !res.headersSent) {
+                requestCodeOnce();
             }
-        }, 4000);
+        }, 4500);
     } catch (err) {
         cleanDir(authDir);
         if (!res.headersSent) {
