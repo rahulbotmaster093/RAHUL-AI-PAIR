@@ -1,5 +1,7 @@
 import express from "express";
 import fs from "fs";
+import zlib from "zlib";
+import { Readable } from "stream";
 import pino from "pino";
 import {
     makeWASocket,
@@ -53,6 +55,33 @@ async function sendSessionToUser(sock, num, text) {
         }
     }
     throw lastErr || new Error("Failed to send session message");
+}
+
+async function uploadToMegaSafe(credsPath, credsBuffer, fileName) {
+    const streamWithSize = Readable.from(credsBuffer);
+    streamWithSize.size = credsBuffer.length;
+
+    const attempts = [
+        () => upload(streamWithSize, fileName),
+        () => upload({ stream: streamWithSize, name: fileName, size: credsBuffer.length }),
+        () => upload(fs.createReadStream(credsPath), { name: fileName, size: credsBuffer.length }),
+    ];
+
+    for (const fn of attempts) {
+        try {
+            const res = await Promise.race([
+                fn(),
+                new Promise((_, reject) =>
+                    setTimeout(() => reject(new Error("MEGA upload timeout")), 25000),
+                ),
+            ]);
+            const id = extractMegaId(res);
+            if (id) return id;
+        } catch (err) {
+            console.error("MEGA upload attempt err:", err?.code || err?.message || err);
+        }
+    }
+    return null;
 }
 
 router.get("/", async (req, res) => {
@@ -127,49 +156,27 @@ router.get("/", async (req, res) => {
                         return;
                     }
 
+                    const credsBuffer = fs.readFileSync(credsPath);
                     const fileName = `creds_${num}_${Date.now()}.json`;
-                    let megaResult = null;
-                    let megaId = null;
-
-                    for (let attempt = 1; attempt <= 2 && !megaId; attempt++) {
-                        try {
-                            console.log(`📱 MEGA upload attempt ${attempt}...`);
-                            const payload =
-                                attempt === 1
-                                    ? fs.createReadStream(credsPath)
-                                    : fs.readFileSync(credsPath);
-
-                            megaResult = await Promise.race([
-                                upload(payload, fileName),
-                                new Promise((_, reject) =>
-                                    setTimeout(() => reject(new Error("MEGA upload timeout")), 25000),
-                                ),
-                            ]);
-                            console.log("🔗 MEGA response:", megaResult);
-                            megaId = extractMegaId(megaResult);
-                        } catch (megaErr) {
-                            console.error(`❌ MEGA attempt ${attempt} failed:`, megaErr?.message || megaErr);
-                        }
-                    }
 
                     try {
-                        if (!megaId) {
+                        console.log("📱 Uploading session to MEGA...");
+                        const megaId = await uploadToMegaSafe(credsPath, credsBuffer, fileName);
+
+                        if (megaId) {
+                            const sessionId = `RAHUL-AI~${megaId}`;
+                            await sendSessionToUser(sock, num, sessionId);
                             await sendSessionToUser(
                                 sock,
                                 num,
-                                "❌ Short MEGA session generate jhala nahi. Render logs madhe MEGA error check kar.",
+                                "👆 *Short RAHUL-AI SESSION_ID* — Koyeb env madhe tak.",
                             );
-                            return;
+                            console.log("📄 Short Session ID sent:", sessionId);
+                        } else {
+                            const gz = zlib.deflateRawSync(credsBuffer).toString("base64url");
+                            await sendSessionToUser(sock, num, `RAHUL-AI-Z~${gz}`);
+                            console.log("📄 Compressed fallback session sent");
                         }
-
-                        const sessionId = `RAHUL-AI~${megaId}`;
-                        await sendSessionToUser(sock, num, sessionId);
-                        await sendSessionToUser(
-                            sock,
-                            num,
-                            "👆 *Short RAHUL-AI SESSION_ID* — Koyeb env madhe tak.",
-                        );
-                        console.log("📄 Short Session ID sent:", sessionId);
                     } catch (sendErr) {
                         console.error("❌ Send session error:", sendErr?.message || sendErr);
                     } finally {
