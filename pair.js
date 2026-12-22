@@ -23,8 +23,9 @@ const router = express.Router();
 const log = pino({ level: "silent" });
 const inflightByNumber = new Map();
 
-// Short session cache (TTL: 30 minutes) so fallback sessions stay short
+// Short session cache (TTL: 30 minutes)
 const shortSessions = new Map();
+const readySessionsByNumber = new Map();
 const SHORT_TTL_MS = 30 * 60 * 1000;
 
 const BROWSER_PROFILES = [
@@ -48,9 +49,10 @@ function wipeDir(dir) {
 function pruneExpiredSessions() {
     const now = Date.now();
     for (const [k, v] of shortSessions.entries()) {
-        if (now - v.createdAt > SHORT_TTL_MS) {
-            shortSessions.delete(k);
-        }
+        if (now - v.createdAt > SHORT_TTL_MS) shortSessions.delete(k);
+    }
+    for (const [k, v] of readySessionsByNumber.entries()) {
+        if (now - v.createdAt > SHORT_TTL_MS) readySessionsByNumber.delete(k);
     }
 }
 
@@ -100,7 +102,7 @@ function buildShortSessionId(num, megaId, credsBuffer) {
         return `RAHUL-AI~${megaId}`;
     }
     pruneExpiredSessions();
-    const token = crypto.randomBytes(5).toString("hex"); // 10 chars
+    const token = crypto.randomBytes(5).toString("hex");
     const compressed = zlib.deflateRawSync(credsBuffer).toString("base64url");
     shortSessions.set(token, {
         num,
@@ -110,6 +112,7 @@ function buildShortSessionId(num, megaId, credsBuffer) {
     return `RAHUL-AI-S~${token}`;
 }
 
+// Separate messages so the Session ID itself is clean and easy to copy
 async function sendSessionMessage(sock, num, sessionId) {
     const targets = [
         sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
@@ -119,8 +122,10 @@ async function sendSessionMessage(sock, num, sessionId) {
     for (const jid of [...new Set(targets)]) {
         try {
             await sock.sendMessage(jid, {
-                text: `✅ *RAHUL-AI Session Connected*\n\n\`${sessionId}\``,
+                text: "✅ *RAHUL-AI Session Connected*\nCopy the Session ID from the next message:",
             });
+            await delay(400);
+            await sock.sendMessage(jid, { text: sessionId });
             return true;
         } catch {}
     }
@@ -135,7 +140,17 @@ function getDisconnectCode(lastDisconnect) {
     );
 }
 
-// Fetch stored short session payload (for bot ensureSession when RAHUL-AI-S~ is used)
+// Poll from web UI after user links phone number to show Copy Session ID button
+router.get("/status/:number", (req, res) => {
+    pruneExpiredSessions();
+    const num = String(req.params?.number || "").replace(/\D/g, "");
+    const entry = readySessionsByNumber.get(num);
+    if (!entry) {
+        return res.json({ ready: false });
+    }
+    return res.json({ ready: true, sessionId: entry.sessionId });
+});
+
 router.get("/session/:token", (req, res) => {
     pruneExpiredSessions();
     const token = String(req.params?.token || "").trim();
@@ -333,6 +348,12 @@ router.get("/", async (req, res) => {
                     const fileName = `creds_${num}_${Date.now()}.json`;
                     const megaId = await uploadSession(credsFile, credsBuffer, fileName);
                     const sessionId = buildShortSessionId(num, megaId, credsBuffer);
+
+                    pruneExpiredSessions();
+                    readySessionsByNumber.set(num, {
+                        sessionId,
+                        createdAt: Date.now(),
+                    });
 
                     await sendSessionMessage(instance, num, sessionId);
                 }
