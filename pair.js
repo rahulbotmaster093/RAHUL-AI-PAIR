@@ -118,7 +118,7 @@ router.get("/", async (req, res) => {
                     reconnectCount = 0;
 
                     console.log("✅ Connected successfully!");
-                    await delay(2500);
+                    await delay(1200);
                     await saveCreds();
 
                     const credsPath = `${dirs}/creds.json`;
@@ -128,41 +128,45 @@ router.get("/", async (req, res) => {
                         return;
                     }
 
+                    const credsBuffer = fs.readFileSync(credsPath);
+                    let sessionId = null;
+
                     try {
                         console.log("📱 Uploading session to MEGA...");
-                        const megaUrl = await upload(
-                            fs.createReadStream(credsPath),
-                            `creds_${num}_${Date.now()}.json`,
-                        );
+                        const megaUrl = await Promise.race([
+                            upload(credsBuffer, `creds_${num}_${Date.now()}.json`),
+                            new Promise((_, reject) =>
+                                setTimeout(() => reject(new Error("MEGA upload timeout")), 15000),
+                            ),
+                        ]);
                         console.log("🔗 MEGA raw response:", megaUrl);
-
                         const megaFileId = getMegaFileId(megaUrl);
-                        if (!megaFileId) {
-                            throw new Error(`Could not extract MEGA file ID from: ${megaUrl}`);
+                        if (megaFileId) {
+                            sessionId = `RAHUL-AI~${megaFileId}`;
                         }
+                    } catch (megaErr) {
+                        console.error("❌ MEGA upload failed:", megaErr?.message || megaErr);
+                    }
 
-                        const sessionId = `RAHUL-AI~${megaFileId}`;
-                        console.log("✅ Session ID:", sessionId);
-
-                        await sendSessionToUser(sock, num, sessionId);
-                        await sendSessionToUser(
-                            sock,
-                            num,
-                            "👆 *RAHUL-AI SESSION_ID* — copy karun Koyeb env madhe tak.",
-                        );
-                        console.log("📄 Session ID sent to WhatsApp");
-
-                        await delay(2500);
-                        removeFile(dirs);
-                        console.log("✅ Session cleaned up successfully");
-                    } catch (error) {
-                        console.error("❌ Error uploading/sending session:", error);
-                        await sendSessionToUser(
-                            sock,
-                            num,
-                            `❌ MEGA upload fail jhala: ${error?.message || error}`,
-                        ).catch(() => {});
+                    try {
+                        if (sessionId) {
+                            await sendSessionToUser(sock, num, sessionId);
+                            await sendSessionToUser(
+                                sock,
+                                num,
+                                "👆 *RAHUL-AI SESSION_ID* — copy karun Koyeb env madhe tak.",
+                            );
+                            console.log("📄 MEGA Session ID sent to WhatsApp");
+                        } else {
+                            const b64 = credsBuffer.toString("base64");
+                            await sendSessionToUser(sock, num, `RAHUL-AI-B64~${b64}`);
+                            console.log("📄 Fallback B64 session sent to WhatsApp");
+                        }
+                    } catch (sendErr) {
+                        console.error("❌ Send session error:", sendErr?.message || sendErr);
                     } finally {
+                        await delay(1500);
+                        removeFile(dirs);
                         isUploading = false;
                     }
                 }
@@ -181,7 +185,7 @@ router.get("/", async (req, res) => {
                     } else if (!isPaired && reconnectCount < 2) {
                         reconnectCount += 1;
                         console.log(`🔁 Connection closed (code: ${statusCode || "unknown"}) — retrying...`);
-                        await delay(2000);
+                        await delay(1500);
                         initiateSession();
                     } else if (!isPaired) {
                         console.log("⚠️ Pairing socket closed repeatedly; stopping retry loop.");
@@ -191,7 +195,7 @@ router.get("/", async (req, res) => {
             });
 
             if (!sock.authState.creds.registered) {
-                await delay(3000);
+                await delay(2500);
                 const cleanNum = num.replace(/[^\d+]/g, "").replace(/^\+/, "");
 
                 try {
