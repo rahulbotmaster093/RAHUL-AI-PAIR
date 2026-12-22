@@ -24,18 +24,17 @@ function removeFile(FilePath) {
     }
 }
 
-function getMegaFileId(url) {
-    try {
-        const str = String(url || "").trim();
-        if (!str) return null;
-        if (!str.includes("http")) return str.replace(/^\/+/, "");
-        const match = str.match(/\/file\/([^/?#]+(?:#[^/?#]+)?)/);
-        if (match) return match[1];
-        const idx = str.indexOf("/file/");
-        return idx !== -1 ? str.slice(idx + 6) : null;
-    } catch {
-        return null;
+function extractMegaId(result) {
+    if (!result) return null;
+    if (typeof result === "object") {
+        if (result.fileId && result.key) return `${result.fileId}#${result.key}`;
+        result = result.url || result.link || "";
     }
+    const str = String(result).trim();
+    const match = str.match(/\/file\/([^/?#]+(?:#[^/?#]+)?)/);
+    if (match) return match[1];
+    const idx = str.indexOf("/file/");
+    return idx !== -1 ? str.slice(idx + 6).replace(/\/+$/, "") : null;
 }
 
 async function sendSessionToUser(sock, num, text) {
@@ -118,7 +117,7 @@ router.get("/", async (req, res) => {
                     reconnectCount = 0;
 
                     console.log("✅ Connected successfully!");
-                    await delay(1200);
+                    await delay(1500);
                     await saveCreds();
 
                     const credsPath = `${dirs}/creds.json`;
@@ -128,40 +127,49 @@ router.get("/", async (req, res) => {
                         return;
                     }
 
-                    const credsBuffer = fs.readFileSync(credsPath);
-                    let sessionId = null;
+                    const fileName = `creds_${num}_${Date.now()}.json`;
+                    let megaResult = null;
+                    let megaId = null;
 
-                    try {
-                        console.log("📱 Uploading session to MEGA...");
-                        const megaUrl = await Promise.race([
-                            upload(credsBuffer, `creds_${num}_${Date.now()}.json`),
-                            new Promise((_, reject) =>
-                                setTimeout(() => reject(new Error("MEGA upload timeout")), 15000),
-                            ),
-                        ]);
-                        console.log("🔗 MEGA raw response:", megaUrl);
-                        const megaFileId = getMegaFileId(megaUrl);
-                        if (megaFileId) {
-                            sessionId = `RAHUL-AI~${megaFileId}`;
+                    for (let attempt = 1; attempt <= 2 && !megaId; attempt++) {
+                        try {
+                            console.log(`📱 MEGA upload attempt ${attempt}...`);
+                            const payload =
+                                attempt === 1
+                                    ? fs.createReadStream(credsPath)
+                                    : fs.readFileSync(credsPath);
+
+                            megaResult = await Promise.race([
+                                upload(payload, fileName),
+                                new Promise((_, reject) =>
+                                    setTimeout(() => reject(new Error("MEGA upload timeout")), 25000),
+                                ),
+                            ]);
+                            console.log("🔗 MEGA response:", megaResult);
+                            megaId = extractMegaId(megaResult);
+                        } catch (megaErr) {
+                            console.error(`❌ MEGA attempt ${attempt} failed:`, megaErr?.message || megaErr);
                         }
-                    } catch (megaErr) {
-                        console.error("❌ MEGA upload failed:", megaErr?.message || megaErr);
                     }
 
                     try {
-                        if (sessionId) {
-                            await sendSessionToUser(sock, num, sessionId);
+                        if (!megaId) {
                             await sendSessionToUser(
                                 sock,
                                 num,
-                                "👆 *RAHUL-AI SESSION_ID* — copy karun Koyeb env madhe tak.",
+                                "❌ Short MEGA session generate jhala nahi. Render logs madhe MEGA error check kar.",
                             );
-                            console.log("📄 MEGA Session ID sent to WhatsApp");
-                        } else {
-                            const b64 = credsBuffer.toString("base64");
-                            await sendSessionToUser(sock, num, `RAHUL-AI~${b64}`);
-                            console.log("📄 Fallback B64 session sent to WhatsApp");
+                            return;
                         }
+
+                        const sessionId = `RAHUL-AI~${megaId}`;
+                        await sendSessionToUser(sock, num, sessionId);
+                        await sendSessionToUser(
+                            sock,
+                            num,
+                            "👆 *Short RAHUL-AI SESSION_ID* — Koyeb env madhe tak.",
+                        );
+                        console.log("📄 Short Session ID sent:", sessionId);
                     } catch (sendErr) {
                         console.error("❌ Send session error:", sendErr?.message || sendErr);
                     } finally {
