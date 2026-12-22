@@ -1,6 +1,9 @@
-
 import express from "express";
 import fs from "fs";
+import path from "path";
+import os from "os";
+import zlib from "zlib";
+import { Readable } from "stream";
 import pino from "pino";
 import {
     makeWASocket,
@@ -15,52 +18,147 @@ import pn from "awesome-phonenumber";
 import { upload } from "./mega.js";
 
 const router = express.Router();
+const activeSessions = new Map();
 
-function removeFile(FilePath) {
+function ensureDir(dirPath) {
+    fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function removeFile(filePath) {
     try {
-        if (!fs.existsSync(FilePath)) return false;
-        fs.rmSync(FilePath, { recursive: true, force: true });
+        if (!filePath || !fs.existsSync(filePath)) return false;
+        fs.rmSync(filePath, { recursive: true, force: true });
+        return true;
     } catch (e) {
-        console.error("Error removing file:", e);
+        console.error("Error removing file:", e?.message || e);
+        return false;
     }
 }
 
-function getMegaFileId(url) {
+function getMegaFileId(result) {
     try {
-        // Extract everything after /file/ including the key
-        const match = url.match(/\/file\/([^#]+#[^\/]+)/);
-        return match ? match[1] : null;
-    } catch (error) {
+        if (!result) return null;
+        if (typeof result === "object") {
+            if (result.fileId && result.key) return `${result.fileId}#${result.key}`;
+            result = result.url || result.link || "";
+        }
+        const str = String(result).trim();
+        const match = str.match(/\/file\/([^/?#]+(?:#[^/?#]+)?)/);
+        if (match) return match[1];
+        const idx = str.indexOf("/file/");
+        return idx !== -1 ? str.slice(idx + 6).replace(/\/+$/, "") : null;
+    } catch {
         return null;
     }
 }
 
+async function uploadToMegaSafe(credsPath, credsBuffer, fileName) {
+    const makeStream = () => {
+        const s = Readable.from(credsBuffer);
+        s.size = credsBuffer.length;
+        return s;
+    };
+
+    const attempts = [
+        () => upload(credsPath, fileName),
+        () => upload(makeStream(), fileName),
+        () => upload({ stream: makeStream(), name: fileName, size: credsBuffer.length }),
+    ];
+
+    for (const fn of attempts) {
+        try {
+            const res = await Promise.race([
+                fn(),
+                new Promise((_, reject) =>
+                    setTimeout(() => reject(new Error("MEGA upload timeout")), 25000),
+                ),
+            ]);
+            const id = getMegaFileId(res);
+            if (id) return id;
+        } catch (err) {
+            console.error("MEGA upload attempt err:", err?.message || err);
+        }
+    }
+    return null;
+}
+
+async function sendSessionToUser(sock, num, text) {
+    const targets = [
+        sock?.user?.id ? jidNormalizedUser(sock.user.id) : null,
+        jidNormalizedUser(`${num}@s.whatsapp.net`),
+    ].filter(Boolean);
+
+    let lastErr = null;
+    for (const jid of [...new Set(targets)]) {
+        try {
+            await sock.sendMessage(jid, { text });
+            return true;
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+    throw lastErr || new Error("Failed to send session message");
+}
+
 router.get("/", async (req, res) => {
-    let num = req.query.number;
-    let dirs = "./" + (num || `session`);
+    const rawNum = req.query?.number;
+    if (!rawNum) {
+        return res.status(400).send({
+            code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
+        });
+    }
 
-    await removeFile(dirs);
-
-    num = num.replace(/[^0-9]/g, "");
-
+    let num = String(rawNum).replace(/[^0-9]/g, "");
     const phone = pn("+" + num);
     if (!phone.isValid()) {
-        if (!res.headersSent) {
-            return res.status(400).send({
-                code: "Invalid phone number. Please enter your full international number (e.g., 15551234567 for US, 447911123456 for UK, 84987654321 for Vietnam, etc.) without + or spaces.",
-            });
-        }
-        return;
+        return res.status(400).send({
+            code: "Invalid phone number. Please enter your full international number (e.g., 919356730236) without + or spaces.",
+        });
     }
     num = phone.getNumber("e164").replace("+", "");
 
+    if (activeSessions.has(num)) {
+        const prev = activeSessions.get(num);
+        prev.cancelled = true;
+        removeFile(prev.dirs);
+        activeSessions.delete(num);
+    }
+
+    const dirs = path.join(os.tmpdir(), `rahul-pair-${num}-${Date.now()}`);
+    const sessionState = { cancelled: false, dirs };
+    activeSessions.set(num, sessionState);
+    ensureDir(dirs);
+
+    let isPaired = false;
+    let isUploading = false;
+    let reconnectCount = 0;
+
     async function initiateSession() {
+        if (sessionState.cancelled) return;
+        ensureDir(dirs);
+
         const { state, saveCreds } = await useMultiFileAuthState(dirs);
 
+        const safeSaveCreds = async () => {
+            if (sessionState.cancelled || isUploading) return;
+            ensureDir(dirs);
+            try {
+                await saveCreds();
+            } catch (e) {
+                console.error("saveCreds err:", e?.message || e);
+            }
+        };
+
         try {
-            const { version, isLatest } = await fetchLatestBaileysVersion();
-            let KnightBot = makeWASocket({
-                version,
+            let version;
+            try {
+                ({ version } = await fetchLatestBaileysVersion());
+            } catch {
+                version = undefined;
+            }
+
+            const sock = makeWASocket({
+                ...(version ? { version } : {}),
                 auth: {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(
@@ -80,134 +178,154 @@ router.get("/", async (req, res) => {
                 maxRetries: 5,
             });
 
-            KnightBot.ev.on("connection.update", async (update) => {
-                const { connection, lastDisconnect, isNewLogin, isOnline } =
-                    update;
+            sock.ev.on("creds.update", safeSaveCreds);
+
+            sock.ev.on("connection.update", async (update) => {
+                const { connection, lastDisconnect, isNewLogin, isOnline } = update;
+
+                if (isNewLogin) console.log("🔐 New login via pair code");
+                if (isOnline) console.log("📶 Client is online");
 
                 if (connection === "open") {
+                    if (isUploading || sessionState.cancelled) return;
+                    isUploading = true;
+                    isPaired = true;
+                    reconnectCount = 0;
+
                     console.log("✅ Connected successfully!");
-                    console.log("📱 Uploading session to MEGA...");
+                    await delay(1500);
+                    await safeSaveCreds();
+
+                    const credsPath = path.join(dirs, "creds.json");
+                    if (!fs.existsSync(credsPath)) {
+                        console.error("❌ creds.json not found at:", credsPath);
+                        isUploading = false;
+                        return;
+                    }
+
+                    const credsBuffer = fs.readFileSync(credsPath);
+                    const fileName = `creds_${num}_${Date.now()}.json`;
 
                     try {
-                        const credsPath = dirs + "/creds.json";
-                        const megaUrl = await upload(
-                            credsPath,
-                            `creds_${num}_${Date.now()}.json`,
-                        );
-                        const megaFileId = getMegaFileId(megaUrl);
+                        console.log("📱 Uploading session to MEGA...");
+                        const megaFileId = await uploadToMegaSafe(credsPath, credsBuffer, fileName);
 
                         if (megaFileId) {
-                            console.log(
-                                "✅ Session uploaded to MEGA. File ID:",
-                                megaFileId,
+                            const sessionId = `RAHUL-AI~${megaFileId}`;
+                            await sendSessionToUser(sock, num, sessionId);
+                            await sendSessionToUser(
+                                sock,
+                                num,
+                                "👆 *Short RAHUL-AI SESSION_ID* — Koyeb env madhe tak.",
                             );
-
-                            const userJid = jidNormalizedUser(
-                                num + "@s.whatsapp.net",
-                            );
-                            await KnightBot.sendMessage(userJid, {
-                                text: `RAHUL-AI~${megaFileId}`,
-                            });
                             console.log("📄 MEGA file ID sent successfully");
                         } else {
-                            console.log("❌ Failed to upload to MEGA");
+                            const gz = zlib.deflateRawSync(credsBuffer).toString("base64url");
+                            await sendSessionToUser(sock, num, `RAHUL-AI-Z~${gz}`);
+                            console.log("📄 Compressed fallback session sent");
                         }
-
-                        console.log("🧹 Cleaning up session...");
-                        await delay(1000);
-                        removeFile(dirs);
-                        console.log("✅ Session cleaned up successfully");
-                        console.log("🎉 Process completed successfully!");
-
-                        console.log("🛑 Shutting down application...");
-                        await delay(2000);
-                        process.exit(0);
                     } catch (error) {
-                        console.error("❌ Error uploading to MEGA:", error);
+                        console.error("❌ Error sending session:", error?.message || error);
+                    } finally {
+                        sessionState.cancelled = true;
+                        activeSessions.delete(num);
+                        await delay(1500);
                         removeFile(dirs);
-                        await delay(2000);
-                        process.exit(1);
+                        isUploading = false;
+                        try {
+                            sock.end?.();
+                        } catch {}
                     }
                 }
 
-                if (isNewLogin) {
-                    console.log("🔐 New login via pair code");
-                }
-
-                if (isOnline) {
-                    console.log("📶 Client is online");
-                }
-
                 if (connection === "close") {
-                    const statusCode =
-                        lastDisconnect?.error?.output?.statusCode;
+                    if (isUploading || sessionState.cancelled) return;
+                    const statusCode = lastDisconnect?.error?.output?.statusCode;
 
                     if (statusCode === 401) {
-                        console.log(
-                            "❌ Logged out from WhatsApp. Need to generate new pair code.",
-                        );
-                    } else {
-                        console.log("🔁 Connection closed — restarting...");
+                        console.log("❌ Logged out from WhatsApp. Need to generate new pair code.");
+                        sessionState.cancelled = true;
+                        activeSessions.delete(num);
+                        removeFile(dirs);
+                    } else if (!isPaired && reconnectCount < 2) {
+                        reconnectCount += 1;
+                        console.log(`🔁 Connection closed (code: ${statusCode || "unknown"}) — retrying...`);
+                        await delay(1500);
                         initiateSession();
+                    } else if (!isPaired) {
+                        console.log("⚠️ Pairing socket closed repeatedly; stopping retry loop.");
+                        sessionState.cancelled = true;
+                        activeSessions.delete(num);
+                        removeFile(dirs);
                     }
                 }
             });
 
-            if (!KnightBot.authState.creds.registered) {
-                await delay(3000); // Wait 3 seconds before requesting pairing code
-                num = num.replace(/[^\d+]/g, "");
-                if (num.startsWith("+")) num = num.substring(1);
+            if (!sock.authState.creds.registered) {
+                await delay(2500);
+                const cleanNum = num.replace(/[^\d+]/g, "").replace(/^\+/, "");
 
                 try {
-                    let code = await KnightBot.requestPairingCode(num);
+                    let code = await sock.requestPairingCode(cleanNum);
                     code = code?.match(/.{1,4}/g)?.join("-") || code;
                     if (!res.headersSent) {
-                        console.log({ num, code });
+                        console.log({ num: cleanNum, code });
                         await res.send({ code });
                     }
                 } catch (error) {
-                    console.error("Error requesting pairing code:", error);
+                    console.error("Error requesting pairing code:", error?.message || error);
                     if (!res.headersSent) {
                         res.status(503).send({
                             code: "Failed to get pairing code. Please check your phone number and try again.",
+                            detail: error?.message || "Pairing rejected by WhatsApp",
                         });
                     }
-                    setTimeout(() => process.exit(1), 2000);
+                    sessionState.cancelled = true;
+                    activeSessions.delete(num);
+                    removeFile(dirs);
                 }
             }
-
-            KnightBot.ev.on("creds.update", saveCreds);
         } catch (err) {
-            console.error("Error initializing session:", err);
+            console.error("Error initializing session:", err?.message || err);
             if (!res.headersSent) {
-                res.status(503).send({ code: "Service Unavailable" });
+                res.status(503).send({
+                    code: "Service Unavailable",
+                    detail: err?.message || "Session init failed",
+                });
             }
-            setTimeout(() => process.exit(1), 2000);
+            sessionState.cancelled = true;
+            activeSessions.delete(num);
+            removeFile(dirs);
         }
     }
 
     await initiateSession();
 });
 
+process.on("SIGTERM", () => {
+    console.log("⚠️ Received SIGTERM — shutting down cleanly");
+    process.exit(0);
+});
+
 process.on("uncaughtException", (err) => {
-    let e = String(err);
-    if (e.includes("conflict")) return;
-    if (e.includes("not-authorized")) return;
-    if (e.includes("Socket connection timeout")) return;
-    if (e.includes("rate-overlimit")) return;
-    if (e.includes("Connection Closed")) return;
-    if (e.includes("Timed Out")) return;
-    if (e.includes("Value not found")) return;
+    const e = String(err);
     if (
+        e.includes("ENOENT") ||
+        e.includes("conflict") ||
+        e.includes("not-authorized") ||
+        e.includes("Socket connection timeout") ||
+        e.includes("rate-overlimit") ||
+        e.includes("Connection Closed") ||
+        e.includes("Timed Out") ||
+        e.includes("Value not found") ||
         e.includes("Stream Errored") ||
-        e.includes("Stream Errored (restart required)")
-    )
+        e.includes("Stream Errored (restart required)") ||
+        e.includes("statusCode: 515") ||
+        e.includes("statusCode: 503")
+    ) {
         return;
-    if (e.includes("statusCode: 515") || e.includes("statusCode: 503")) return;
-    console.log("Caught exception: ", err);
-    process.exit(1);
+    }
+    console.log("Caught exception:", err);
 });
 
 export default router;
-
-  
