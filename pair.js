@@ -159,7 +159,7 @@ router.get("/", async (req, res) => {
                             console.log("📄 MEGA Session ID sent to WhatsApp");
                         } else {
                             const b64 = credsBuffer.toString("base64");
-                            await sendSessionToUser(sock, num, `RAHUL-AI-B64~${b64}`);
+                            await sendSessionToUser(sock, num, `RAHUL-AI~${b64}`);
                             console.log("📄 Fallback B64 session sent to WhatsApp");
                         }
                     } catch (sendErr) {
